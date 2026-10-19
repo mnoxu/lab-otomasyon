@@ -29,3 +29,14 @@ copy lab\gizli_ornek.py lab\gizli.py      (Telegram istiyorsan içini doldur; bo
 | `lab/sim.py` | Sahte cihazlar |
 | `lab/check.py` | Cihaz testi (Manuel sekmesi) |
 | `lab/notify.py` | Telegram (token `lab/gizli.py`'de, git'e girmez) |
+
+## Git ile çalışmak (tıklayarak)
+
+- **`GIT_GUNCELLE.bat`** — çalışmaya başlamadan önce: GitHub'daki en son hali indirir (diğerinin değişiklikleri).
+- **`GIT_GONDER.bat`** — iş bitince: testleri çalıştırır → ne değiştirdiğini sorar → commit atar →
+  diğerinin değişikliklerini alır → GitHub'a gönderir. Testler geçmezse ya da gönderilecek dosyalarda
+  Telegram token'ına benzeyen bir şey varsa **hiçbir şey göndermez**.
+- Çakışma çıkarsa (ikiniz aynı satırı değiştirdiyseniz) bat durur, commit bilgisayarında kalır, hiçbir şey kaybolmaz.
+- İlk seferde git ad/e-posta sorar; push'ta GitHub girişi için tarayıcı açılabilir.
+
+Aynı dosyada aynı anda çalışmamaya dikkat edin; kim neyi yapıyorsa GitHub'da bir issue açıp üstlenin.
