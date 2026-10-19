@@ -16,9 +16,9 @@ gui.lock
 gui_error.log
 kriyostat_log/
 
-# Repo dışı: kopya klasörü, arkadaşın eski programı, notebook'lar ve PDF'ler
-KOPYALANACAKLAR/
-SENTEZ/
+# Repo dışı: referans (eski notebook'lar, PDF'ler, arkadaşın eski programı) ve arşiv
+referans/
+_arsiv/
 *.ipynb
 *.pdf
 *.rar

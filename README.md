@@ -30,6 +30,16 @@ copy lab\gizli_ornek.py lab\gizli.py      (Telegram istiyorsan içini doldur; bo
 | `lab/check.py` | Cihaz testi (Manuel sekmesi) |
 | `lab/notify.py` | Telegram (token `lab/gizli.py`'de, git'e girmez) |
 
+Bilgisayardaki klasörde ayrıca (git'e girmez):
+
+| Klasör / dosya | Ne |
+|---|---|
+| `referans/notebooklar/` | Orijinal Jupyter notebook'lar (dokunulmaz, sadece okumak için) |
+| `referans/belgeler/` | Kriyostat kurulum notları, rapor (PDF) |
+| `referans/SENTEZ/` | Arkadaşın ayrı yazdığı GTU QLab programı (iyi parçaları buraya taşındı) |
+| `_arsiv/` | Eski kopya klasörü ve .rar (içlerinde token var; git'e geçildi, silinebilir) |
+| `last_config.json`, `queue.json`, `pencere.ini`, `kriyostat_log/`, `gui_error.log` | Programın kendi durum dosyaları; program kök klasörde arar, taşıma |
+
 ## Git ile çalışmak (tıklayarak)
 
 - **`GIT_GUNCELLE.bat`** — çalışmaya başlamadan önce: GitHub'daki en son hali indirir (diğerinin değişiklikleri).
