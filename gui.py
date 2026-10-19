@@ -18,10 +18,26 @@ if sys.stderr is None:
                       "a", encoding="utf-8", buffering=1)
     sys.stderr.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} GUI start\n")
 
-import numpy as np
-import pyqtgraph as pg
-from PySide6 import QtCore, QtGui, QtWidgets
+try:
+    from PySide6 import QtCore, QtGui, QtWidgets
+except ImportError as error:
+    # Çift tıklamada konsol yok: sessizce kapanmasın, ne yapılacağını söylesin
+    hint = (f"PySide6 (Qt) yüklenemedi:\n{error}\n\n"
+            "Çözüm (sırayla dene):\n"
+            "1. Microsoft Visual C++ Redistributable (x64) en son sürümünü kur, bilgisayarı yeniden başlat:\n"
+            "   https://aka.ms/vs/17/release/vc_redist.x64.exe\n"
+            "2. Komut satırında:  python -m pip install --force-reinstall --no-cache-dir PySide6\n"
+            "3. Anaconda kullanıyorsan: python.org'dan kurulan normal Python ile dene (conda'nın eski DLL'leri karışabilir).")
+    sys.stderr.write(hint + "\n")
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, hint, "GTU Lab Otomasyon", 0x10)
+    raise SystemExit(1)
 from PySide6.QtCore import Qt
+
+import numpy as np
+os.environ.setdefault("PYQTGRAPH_QT_LIB", "PySide6")    # PyQt5 de kuruluysa pyqtgraph onu seçmesin
+import pyqtgraph as pg
 
 from lab.config import Config, GROUPS, UNITS, HELP, CHOICES, SAMPLE_FIELDS, label as nice
 from lab.vna import Vna, TRACE_FORMAT_INFO

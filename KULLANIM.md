@@ -285,6 +285,7 @@ Her START'ta ayarlar `last_config.json`'a da yazılır; GUI açılışta bunlar�
 | Belirti | Ne yap |
 |---|---|
 | Çift tıklayınca hiçbir şey açılmıyor | `gui_error.log`'a bak. Genelde `pip install -r requirements.txt` eksiktir. |
+| "PySide6 (Qt) yüklenemedi" / `DLL load failed while importing QtCore: Belirtilen yordam bulunamadı` | Python kurulumu sorunu, kod değil. 1) [Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe) en son sürümünü kur, yeniden başlat. 2) `python -m pip install --force-reinstall --no-cache-dir PySide6`. 3) Anaconda'daysan python.org Python'u ile dene. |
 | Bağlantı hatası | Ağ kablosu / IP. Notebook'lar bu bilgisayardan bağlanabiliyor mu? Notebook'lar şu an açık ve bağlı mı (kapat)? Adresler: **Bağlantı / Çıktı** sekmesi. |
 | "Veri dosyası zaten var" | **Dosya adı**'ı boş bırak (otomatik ad) ya da başka ad ver. |
 | "Sample temperature outside allowed range" | Sıcaklık hedefte değil. `SET_AND_WAIT` kullan ya da önce Manuel kontrolden sıcaklığa git. |
