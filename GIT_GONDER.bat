@@ -28,8 +28,10 @@ git status --porcelain | findstr . >nul || (
 )
 
 echo.
-echo === Testler calisiyor (python test_sim.py, ~1 dk) ===
-python test_sim.py > "%TEMP%\lab_test_sim.log" 2>&1
+call "%~dp0lab\python_bul.bat"
+if not defined PY (echo [HATA] Python bulunamadi ^(KURULUM.bat^); testler calismadan gonderilmez. & goto :fail)
+echo === Testler calisiyor (test_sim.py, ~1 dk; %PYKAYNAK%) ===
+"%PY%" test_sim.py > "%TEMP%\lab_test_sim.log" 2>&1
 if errorlevel 1 (
     echo.
     powershell -NoProfile -Command "Get-Content -Tail 25 '%TEMP%\lab_test_sim.log'"

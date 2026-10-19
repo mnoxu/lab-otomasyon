@@ -7,10 +7,14 @@ Field, Vector |B|, Theta-Phi, Power ve Temperature deneyleri, kuyruk, seriler, T
 
 ## Kurulum
 
-```
-python -m pip install -r requirements.txt
-copy lab\gizli_ornek.py lab\gizli.py      (Telegram istiyorsan içini doldur; boş kalırsa Telegram kapalı)
-```
+- **Anaconda / Miniconda:** `KURULUM.bat`'a çift tıkla → `lab-otomasyon` conda ortamı (`environment.yml`) kurulur, test edilir.
+- **Normal Python (3.12 / 3.13):**
+  ```
+  python -m pip install -r requirements.txt
+  copy lab\gizli_ornek.py lab\gizli.py      (Telegram istiyorsan içini doldur; boş kalırsa Telegram kapalı)
+  ```
+
+`.bat` dosyaları önce `lab-otomasyon` conda ortamını arar (`lab\python_bul.bat`), yoksa PATH'teki Python'u kullanır.
 
 - `GUI_SIMULASYON.bat` — cihaz olmadan, sahte attoDRY + VNA ile.
 - `GUI.bat` — gerçek cihazlarla.

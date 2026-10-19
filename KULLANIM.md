@@ -10,11 +10,20 @@ Notebook'lardaki 5 deneyin aynısını yapar: **Field**, **Vector |B|**, **Theta
 
 ## 1. Kurulum (her bilgisayarda bir kez)
 
-Program klasöründe bir komut penceresi aç ve:
+İki yol var; ikisinde de önce projeyi indir (`git clone https://github.com/mnoxu/lab-otomasyon.git`).
+
+**A) Anaconda / Miniconda varsa (önerilen):** **`KURULUM.bat`**'a çift tıkla. `lab-otomasyon` adında ayrı bir
+conda ortamı kurar (`environment.yml`; hepsi conda-forge'dan, Qt DLL'leri karışmaz), paketleri ve testleri dener,
+`lab\gizli.py`'yi oluşturur. Paketler değişince tekrar çalıştır (günceller). Notebook'ların kullandığı ortama dokunmaz.
+
+**B) Normal Python (python.org, 3.12 ya da 3.13, 64-bit, "Add to PATH" işaretli):** program klasöründe:
 
 ```
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
+copy lab\gizli_ornek.py lab\gizli.py
 ```
+
+Bütün `.bat` dosyaları (GUI, GIT_GONDER) önce `lab-otomasyon` conda ortamını arar, yoksa normal Python'u kullanır.
 
 Bilgisayar her iki cihaza da ağdan erişebilmeli (notebook'ları hangi bilgisayardan çalıştırıyorsan orası):
 attoDRY `192.168.1.1`, VNA `10.1.13.62`. Adresler değişirse kodu değil, GUI'deki **Bağlantı / Çıktı** sekmesini düzelt.

@@ -1,0 +1,19 @@
+# Anaconda / Miniconda ortamı. KURULUM.bat bunu kullanır; elle:
+#   conda env create -f environment.yml        (ilk kurulum)
+#   conda env update -f environment.yml --prune (güncelleme)
+# Hepsi conda-forge'dan: Qt ve Visual C++ DLL'leri birbiriyle uyumlu gelir (pip + conda karışınca
+# "DLL load failed ... Belirtilen yordam bulunamadı" hatası çıkabiliyor).
+name: lab-otomasyon
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - numpy
+  - pyside6
+  - pyqtgraph
+  - pyvisa
+  - pyvisa-py
+  - python-socketio
+  - requests
+  - websocket-client
