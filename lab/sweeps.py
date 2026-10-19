@@ -1,0 +1,862 @@
+# Deney motorları (notebook CELL 3 + CELL 6). Her ölçüm noktasından sonra veri TXT'ye yazılır.
+# STOP event'i set edilirse bekleme döngüleri Aborted fırlatır; finally blokları mıknatısı sıfırlar, RF'yi kapatır.
+
+import os
+import re
+import time
+import threading
+from datetime import datetime
+
+import numpy as np
+
+from .attodry import AXIS_TO_ID, START_FUNC
+from .vna import TRACE_DEFINITIONS, TRACE_FORMAT_INFO
+from .analysis import find_resonance
+
+STOP = threading.Event()
+PAUSE = threading.Event()      # set: mevcut nokta bitince bekle (mıknatıs/sıcaklık yerinde kalır)
+
+# Durum makinesi adımları (GUI'de ışıklı şerit)
+STEPS = ["Hazırlık", "Sıcaklık", "Alan", "Güç", "Oturma", "VNA", "Kayıt", "Duraklatıldı", "Güvenli kapanış"]
+
+
+class Aborted(Exception):
+    pass
+
+
+def sleep(seconds):
+    if STOP.wait(max(0.0, seconds)):
+        raise Aborted("Kullanıcı durdurdu (ABORT).")
+
+
+def format_elapsed(seconds):
+    minutes = int(seconds // 60)
+    return f"{seconds:.1f} s ({minutes} min {seconds - 60 * minutes:.1f} s)"
+
+
+# ------------------------------------------------------------------
+# Grid / geometri
+# ------------------------------------------------------------------
+
+MAX_POINTS = 100000    # ponytail: tek taramada bundan fazlası neredeyse kesin yazım hatası (adım)
+
+
+def build_points(segments):
+    """[(start, stop, step), ...] -> nokta listesi; segment sınırındaki tekrarlar atılır."""
+    points = []
+    for start, stop, step in segments:
+        start, stop, step = float(start), float(stop), float(step)
+        if np.isclose(start, stop):
+            segment = [start]
+        else:
+            if step == 0:
+                raise ValueError("Step cannot be zero.")
+            if (stop > start and step < 0) or (stop < start and step > 0):
+                raise ValueError(f"Wrong step sign for segment ({start}, {stop}, {step})")
+            eps = abs(step) * 1e-9 + 1e-12
+            n = int(np.floor((stop - start) / step + eps / abs(step))) + 1
+            if n + len(points) > MAX_POINTS:
+                raise ValueError(f"Çok fazla nokta ({n}): ({start:g}, {stop:g}, {step:g}) — adımı kontrol et.")
+            segment = [start + i * step for i in range(n)]
+        for value in segment:
+            if points and np.isclose(points[-1], value):
+                continue
+            points.append(float(value))
+    return points
+
+
+def spherical_to_cartesian_oe(b, theta_deg, phi_deg):
+    theta, phi = np.deg2rad(theta_deg), np.deg2rad(phi_deg)
+    values = [b * np.sin(theta) * np.cos(phi), b * np.sin(theta) * np.sin(phi), b * np.cos(theta)]
+    return tuple(0.0 if abs(v) < 1e-12 else float(v) for v in values)
+
+
+def cartesian_to_spherical_oe(bx, by, bz):
+    b = float(np.sqrt(bx ** 2 + by ** 2 + bz ** 2))
+    if b <= 1e-15:
+        return 0.0, float("nan"), float("nan")
+    theta = float(np.rad2deg(np.arccos(np.clip(bz / b, -1.0, 1.0))))
+    phi = float(np.rad2deg(np.arctan2(by, bx)) % 360.0)
+    return b, theta, phi
+
+
+# ------------------------------------------------------------------
+# TXT
+# ------------------------------------------------------------------
+
+def trace_columns(traces):
+    cols = []
+    for name in traces:
+        fmt = TRACE_DEFINITIONS[name][1]
+        if fmt == "POL":
+            labels = [("real", f"{name}_REAL"), ("imag", f"{name}_IMAG")]
+        else:
+            labels = [(None, f"{name}_{TRACE_FORMAT_INFO[fmt]['column_suffix']}")]
+        cols += [(name, comp, label, max(22, len(label) + 2)) for comp, label in labels]
+    return cols
+
+
+class Table:
+    """Notebook'lardaki hizalı TXT formatı. fixed: [(kolon, genişlik, format)], son kolon Freq_GHz."""
+
+    def __init__(self, path, fixed, traces, align="<"):
+        if os.path.exists(path):
+            raise FileExistsError(f"Data file already exists: {path}")
+        self.path, self.fixed, self.align = path, fixed, align
+        self.trace_cols = trace_columns(traces)
+
+    def create(self):
+        parts = [f"{name:{self.align}{w}}" for name, w, _ in self.fixed]
+        parts += [f"{label:{self.align}{w}}" for _, _, label, w in self.trace_cols]
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        with open(self.path, "x", encoding="utf-8", newline="") as f:
+            f.write(" ".join(parts).rstrip() + "\n")
+        print("Data file created:", self.path)
+
+    def append(self, fixed_values, frequency_hz, data):
+        n = len(frequency_hz)
+        for name, comp, _, _ in self.trace_cols:
+            if len(data[name] if comp is None else data[name][comp]) != n:
+                raise RuntimeError(f"{name}: trace length mismatch.")
+        with open(self.path, "a", encoding="utf-8", newline="") as f:
+            for i in range(n):
+                values = list(fixed_values) + [frequency_hz[i] / 1e9]
+                row = [f"{float(v):>{w}{fmt}}" for v, (_, w, fmt) in zip(values, self.fixed)]
+                for name, comp, _, w in self.trace_cols:
+                    v = data[name][i] if comp is None else data[name][comp][i]
+                    row.append(f"{float(v):>{w}.9e}")
+                f.write(" ".join(row) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        print(f">>> SAVED NOW ✅ | {n} rows")
+
+
+# ------------------------------------------------------------------
+# Adaptive alan taraması (SENTEZ / GTU QLab'deki coarse -> fine fikri)
+# ------------------------------------------------------------------
+
+# ponytail: eşikler SENTEZ'den (1.5 MHz / 100 Oe); numuneye göre ayarlanabilir kalibrasyon düğmeleri
+ADAPT_DF_MHZ_PER_100OE = 1.5     # komşu iki kaba noktada f0 bu hızdan fazla kayıyorsa ara sıklaştırılır
+ADAPT_DEPTH_CHANGE = 0.3         # ya da rezonans derinliği oransal olarak bu kadar değişiyorsa
+
+
+def adaptive_points(found, fine_step):
+    """found: [(hedef_Oe, rezonans | None)] kaba tarama sırasıyla.
+    Rezonansın hızlı kaydığı, derinliğinin değiştiği ya da ortaya çıkıp kaybolduğu komşu aralıklara
+    fine_step adımla yeni hedefler döndürür (kaba noktalar hariç). İkisinde de rezonans yoksa o aralık atlanır.
+    Sıra: mıknatıs son kaba noktada olduğundan, ona yakın uçtan başlar (gereksiz rampa olmasın)."""
+    if fine_step <= 0 or len(found) < 2:
+        return []
+    coarse = [b for b, _ in found]
+    new = []
+    for (b0, r0), (b1, r1) in zip(found, found[1:]):
+        db = abs(b1 - b0)
+        if db <= fine_step + 1e-9 or (r0 is None and r1 is None):
+            continue
+        if r0 is None or r1 is None:
+            refine = True
+        else:
+            shift = abs(r1["f0"] - r0["f0"]) / 1e6 * 100.0 / db
+            d0, d1 = r0["depth"], r1["depth"]
+            depth = np.isfinite(d0) and np.isfinite(d1) and abs(d1 - d0) > ADAPT_DEPTH_CHANGE * max(d0, d1)
+            refine = shift >= ADAPT_DF_MHZ_PER_100OE or bool(depth)
+        if refine:
+            lo, hi = sorted((b0, b1))
+            for v in build_points([(lo, hi, fine_step)]):
+                if not any(np.isclose(v, x) for x in coarse + new):
+                    new.append(v)
+    new.sort()
+    if new and abs(coarse[-1] - new[-1]) < abs(coarse[-1] - new[0]):
+        new.reverse()
+    return new
+
+
+# ------------------------------------------------------------------
+# Deney
+# ------------------------------------------------------------------
+
+class Experiment:
+
+    def __init__(self, cfg, atto, vna, on_point=None, on_step=None):
+        self.cfg, self.atto, self.vna = cfg, atto, vna
+        self.on_point = on_point or (lambda info: None)
+        self.on_step = on_step or (lambda name, detail: None)
+        self.closing = False           # cleanup() içindeyken bütün adımlar "Güvenli kapanış" görünür
+
+    def step(self, name, detail=""):
+        if self.closing and name != "Güvenli kapanış":
+            name, detail = "Güvenli kapanış", f"{name}: {detail}"
+        self.on_step(name, detail)
+
+    def checkpoint(self, index, total):
+        """Her ölçüm noktasının başında: ABORT kontrolü + PAUSE ise bekle."""
+        if STOP.is_set():
+            raise Aborted("Kullanıcı durdurdu (ABORT).")
+        if PAUSE.is_set():
+            print(f">>> DURAKLATILDI (nokta {index}/{total} öncesi). Devam için RESUME.")
+            while PAUSE.is_set():
+                self.step("Duraklatıldı", f"nokta {index}/{total} öncesi")
+                sleep(0.5)
+            print(">>> DEVAM")
+
+    # ---- durum ----
+
+    def checked_status(self):
+        status = self.atto.snap()
+        self.atto.assert_healthy(status)
+        if str(status.get("IsInQuenchState")).strip().lower() in {"true", "1", "yes"}:
+            raise RuntimeError("Atto reports magnet quench state.")
+        return status
+
+    def check_sample(self, status, target):
+        sample_T = float(status["SampleTemperature"])
+        error = sample_T - float(target)
+        print(f"Sample T = {sample_T:.4f} K | target = {float(target):.4f} K | dT = {error:+.4f} K")
+        if abs(error) > self.cfg.temp_tol_k:
+            raise RuntimeError(f"Sample temperature outside allowed range: {sample_T:.4f} K "
+                               f"vs {float(target):.4f} ± {self.cfg.temp_tol_k:.4f} K")
+        return sample_T
+
+    @staticmethod
+    def magnet_temp(status):
+        value = status.get("MagnetTemperature")
+        return float("nan") if value is None else float(value)
+
+    def magnet_guard(self, current, baseline):
+        c = self.cfg
+        if np.isnan(current):
+            return
+        if c.magnet_temp_max_k is not None and current > c.magnet_temp_max_k:
+            raise RuntimeError(f"Magnet temperature {current:.3f} K exceeds limit {c.magnet_temp_max_k:.3f} K.")
+        if (c.magnet_temp_max_rise_k is not None and not np.isnan(baseline)
+                and current - baseline > c.magnet_temp_max_rise_k):
+            raise RuntimeError(f"Magnet temperature rose {current - baseline:.3f} K above baseline.")
+
+    def emit(self, **info):
+        self.on_point(info)
+
+    # ---- sıcaklık (CELL 3) ----
+
+    def countdown(self, step, label, seconds):
+        """Kesilebilir bekleme + GUI'de geri sayım."""
+        end = time.monotonic() + seconds
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            self.step(step, f"{label}: {left:.0f} s")
+            sleep(min(1.0, left))
+
+    def goto_temperature(self, target):
+        c, atto = self.cfg, self.atto
+        target = float(target)
+        status = atto.assert_healthy()
+        self.step("Sıcaklık", f"setpoint {target:.3f} K yazılıyor")
+        print(f"\n>>> SET TEMPERATURE: {target:.3f} K")
+        atto.write_setpoint(target)
+        print(f">>> START TEMPERATURE CONTROL ({START_FUNC})")
+        atto.execute(START_FUNC, strict=False)
+        sleep(3)
+        heater = atto.snap()
+        if not (heater.get("SampleHeaterPower") or heater.get("SampleHeaterDutyCycle")):
+            print("INFO: heater power currently 0. This can be normal if the sample is hotter than the target.")
+
+        print(f">>> WAITING FOR {target:.3f} K ± {c.temp_tol_k:.3f} K ({c.temp_stable_hits} stable hits)")
+        start, hits, history = time.monotonic(), 0, []
+        command_prev = status.get("CurrentCommandName")
+        while True:
+            elapsed = time.monotonic() - start
+            if elapsed > c.temp_timeout_s:
+                raise TimeoutError(f"Temperature could not stabilize within {c.temp_timeout_s / 60:.1f} min.")
+            status = atto.snap()
+            atto.assert_healthy(status)
+            T = float(status["SampleTemperature"])
+            history.append((elapsed, T))
+            rate = ""
+            if len(history) >= 3 and history[-1][0] > history[-3][0]:
+                rate = f" dT/dt={60 * (history[-1][1] - history[-3][1]) / (history[-1][0] - history[-3][0]):+.3f} K/min"
+            hits = hits + 1 if abs(T - target) < c.temp_tol_k else 0
+            self.step("Sıcaklık", f"{T:.3f} → {target:.3f} K | lock {hits}/{c.temp_stable_hits}{rate}")
+            print(f"[{datetime.now():%H:%M:%S}] t={elapsed:6.0f}s | T={T:8.3f} K | err={T - target:+7.3f} K | "
+                  f"lock={hits}/{c.temp_stable_hits}{rate} | P={status.get('SampleHeaterPower')} | "
+                  f"cmd={status.get('CurrentCommandName')}[{status.get('CurrentCommandStatus')}]")
+            if status.get("CurrentCommandName") != command_prev:
+                print("!! Cryostat command changed:", command_prev, "->", status.get("CurrentCommandName"))
+                command_prev = status.get("CurrentCommandName")
+            if hits >= c.temp_stable_hits:
+                print(f">>> TEMPERATURE LOCKED: {T:.3f} K")
+                break
+            sleep(c.temp_poll_s)
+
+        if c.temp_thermal_lag_s > 0:
+            print(f">>> Thermal equilibration: {c.temp_thermal_lag_s:.0f} s")
+            self.countdown("Sıcaklık", "termal denge", c.temp_thermal_lag_s)
+        final = float(atto.assert_healthy()["SampleTemperature"])
+        if abs(final - target) > 5 * c.temp_tol_k:
+            raise RuntimeError(f"Temperature drifted after thermal equilibration: {final:.3f} K")
+        return final
+
+    def prepare_temperature(self):
+        """Field/vector öncesi: CELL 4'teki SET_AND_WAIT / CHECK_ONLY adımı."""
+        c = self.cfg
+        if c.temperature_mode == "SET_AND_WAIT":
+            self.goto_temperature(c.target_temp_k)
+        elif c.temperature_mode == "CHECK_ONLY":
+            self.step("Sıcaklık", f"kontrol: {c.target_temp_k:.3f} K ± {c.temp_tol_k} K")
+            self.check_sample(self.checked_status(), c.target_temp_k)
+        else:
+            raise ValueError("temperature_mode must be SET_AND_WAIT or CHECK_ONLY")
+
+    # ---- mıknatıs ----
+
+    def set_axis(self, axis, target_oe):
+        limit = self.cfg.axis_hard_limit_oe.get(axis)
+        if limit is not None and abs(target_oe) > limit:
+            raise RuntimeError(f"{axis} target {target_oe} Oe exceeds configured hard limit {limit} Oe.")
+        self.atto.set_field_oe(axis, target_oe)
+
+    def wait_axis_stable(self, axis, target_oe):
+        c = self.cfg
+        hits, start = 0, time.monotonic()
+        while True:
+            if time.monotonic() - start > c.field_timeout_s:
+                raise TimeoutError(f"{axis} did not reach {target_oe} Oe within {c.field_timeout_s} s.")
+            actual = self.atto.read_field_oe(axis)
+            if actual is None:
+                print(f"{axis}: field read timeout")
+                sleep(c.field_poll_s)
+                continue
+            error = actual - target_oe
+            hits = hits + 1 if abs(error) <= c.field_tol_oe else 0
+            self.step("Alan", f"{axis} {actual:+.2f} → {target_oe:+.2f} Oe | stable {hits}/{c.field_stable_hits}")
+            print(f"{axis} = {actual:+10.3f} Oe | target = {target_oe:+10.3f} Oe | err = {error:+8.3f} Oe | "
+                  f"stable {hits}/{c.field_stable_hits}")
+            if hits >= c.field_stable_hits:
+                print(f">>> {axis} FIELD READY ✅")
+                return actual
+            sleep(c.field_poll_s)
+
+    def check_field(self, actual, target):
+        """Ölçümden hemen önce: okunan alan hedefe yakın mı? Dışarıdan müdahale ya da kayma varsa durdurur."""
+        limit = max(10 * self.cfg.field_tol_oe, 5.0)
+        for axis, a, t in zip("XYZ", actual, target):
+            if abs(a - t) > limit:
+                raise RuntimeError(f"{axis} alanı {a:+.2f} Oe, hedef {t:+.2f} Oe (fark > {limit:g} Oe). "
+                                   "attoDRY'den biri alanı mı değiştirdi? Ölçüm yapılmadı.")
+
+    def read_xyz(self):
+        values = [self.atto.read_field_oe(a) for a in ("X", "Y", "Z")]
+        if any(v is None for v in values):
+            raise RuntimeError("Could not read all X/Y/Z magnetic fields.")
+        return tuple(float(v) for v in values)
+
+    def cleanup(self, label, fn):
+        """finally içinde: STOP'u temizleyip güvenli adımı dener; hata olursa uyarır, devam eder."""
+        STOP.clear()
+        previous, self.closing = self.closing, True
+        try:
+            fn()
+        except Exception as error:
+            print(f"WARNING: {label} failed: {error}")
+            print("CHECK ATTODRY / VNA MANUALLY.")
+        finally:
+            self.closing = previous
+
+    def setup_vna(self, power_dbm=None):
+        self.step("Hazırlık", "VNA kurulumu + RF ON")
+        return self.vna.setup(self.cfg, power_dbm=power_dbm)
+
+    def measure(self):
+        self.step("VNA", f"{self.vna.actual['points']} nokta sweep")
+        return self.vna.measure()
+
+    def save(self, table, values, freq, data):
+        self.step("Kayıt", os.path.basename(table.path))
+        table.append(values, freq, data)
+
+    def settle(self, seconds):
+        if seconds > 0:
+            self.countdown("Oturma", "bekleme", seconds)
+
+    def zero_all(self):
+        self.step("Güvenli kapanış", "bütün eksenler 0 Oe")
+        print(">>> BEST-EFFORT ZERO ALL AXES")
+        for axis in ("X", "Y", "Z"):
+            self.cleanup(f"{axis} zero command", lambda: self.set_axis(axis, 0.0))
+        time.sleep(1.0)
+        for axis in ("X", "Y", "Z"):
+            self.cleanup(f"{axis} zero verification", lambda: self.wait_axis_stable(axis, 0.0))
+
+    def snapshot(self, target_T, baseline_magnet_T):
+        status = self.checked_status()
+        sample_T = self.check_sample(status, target_T)
+        magnet_T = self.magnet_temp(status)
+        self.magnet_guard(magnet_T, baseline_magnet_T)
+        return sample_T, magnet_T
+
+    # ---- motorlar ----
+
+    def field(self, path):
+        c = self.cfg
+        for axis in c.axis_order:
+            if axis not in AXIS_TO_ID:
+                raise ValueError(f"Unknown axis in axis_order: {axis}")
+        grids = {a: build_points(c.field_segments_oe.get(a, [])) for a in c.axis_order}
+        total = sum(len(g) for g in grids.values())
+        table = Table(path, [("SampleTemp_K", 14, ".6f"), ("VTI_Temp_K", 14, ".6f"), ("MagnetTemp_K", 14, ".6f"),
+                             ("Bx_Oe", 12, ".6f"), ("By_Oe", 12, ".6f"), ("Bz_Oe", 12, ".6f"),
+                             ("Freq_GHz", 14, ".9f")], c.traces)
+        self.prepare_temperature()
+        self.setup_vna()
+        status = self.checked_status()
+        self.check_sample(status, c.target_temp_k)
+        baseline = self.magnet_temp(status)
+        trace = next((t for t in c.traces if t.endswith("_MLOG")), c.traces[0])   # adaptive kararı bu trace'le
+        table.create()
+        index = 0
+        try:
+            for axis in c.axis_order:
+                points = grids[axis]
+                if not points:
+                    print(f"{axis}: no field points, skipping.")
+                    continue
+                print(f"\n{'#' * 78}\nSTARTING {axis} AXIS EXPERIMENT\n{'#' * 78}")
+                self.atto.start_field_control(axis)
+                for other in ("X", "Y", "Z"):
+                    if other != axis:
+                        self.set_axis(other, 0)
+                sleep(1.0)
+
+                def point(target):
+                    nonlocal index
+                    index += 1
+                    self.checkpoint(index, total)
+                    print(f"\n{'=' * 78}\nPOINT {index}/{total} | {axis} TARGET = {target:.3f} Oe\n{'=' * 78}")
+                    self.snapshot(c.target_temp_k, baseline)
+                    self.set_axis(axis, target)
+                    self.wait_axis_stable(axis, target)
+                    self.settle(c.field_settle_s)
+                    sample_T, magnet_T = self.snapshot(c.target_temp_k, baseline)
+                    vti_T = self.atto.read_vti()
+                    bx, by, bz = self.read_xyz()
+                    self.check_field((bx, by, bz), tuple(target if a == axis else 0.0 for a in "XYZ"))
+                    freq, data = self.measure()
+                    self.save(table, [sample_T, vti_T, magnet_T, bx, by, bz], freq, data)
+                    self.emit(index=index, total=total, x=target, x_label=f"B{axis.lower()} (Oe)",
+                              freq_hz=freq, data=data, sample_T=sample_T, Bx=bx, By=by, Bz=bz)
+                    try:
+                        return find_resonance(freq, data[trace], trace.rsplit("_", 1)[-1])
+                    except Exception:
+                        return None
+
+                try:
+                    found = [(target, point(target)) for target in points]
+                    fine = adaptive_points(found, c.adaptive_fine_step_oe)
+                    if fine:
+                        total += len(fine)
+                        print(f"\n>>> ADAPTIVE: {axis} ekseninde {len(fine)} ince nokta eklendi "
+                              f"(adım {c.adaptive_fine_step_oe:g} Oe, trace {trace})")
+                        for target in fine:
+                            point(target)
+                finally:
+                    self.cleanup(f"{axis} return to zero",
+                                 lambda: (self.set_axis(axis, 0), self.wait_axis_stable(axis, 0)))
+        finally:
+            self.zero_all()
+
+    def vector(self, path):
+        """Sabit θ/φ, |B| taraması (phasesweep1)."""
+        c = self.cfg
+        if c.b_start_oe < 0 or c.b_stop_oe < 0:
+            raise ValueError("B magnitude cannot be negative. Use theta/phi to define direction.")
+        if not 0.0 <= c.theta_deg <= 180.0:
+            raise ValueError("theta_deg must be between 0 and 180 degrees.")
+        points = [(b, c.theta_deg, c.phi_deg, b)
+                  for b in build_points([(c.b_start_oe, c.b_stop_oe, c.b_step_oe)])]
+        self.vector_sweep(path, points, "|B| (Oe)")
+
+    def theta_phi(self, path):
+        """Sabit |B|, θ (dış) x φ (iç) taraması (theta_phi_vector_sweep)."""
+        c = self.cfg
+        if c.tp_b_oe < 0:
+            raise ValueError("tp_b_oe cannot be negative.")
+        for name in ("theta_start_deg", "theta_stop_deg"):
+            if not 0.0 <= getattr(c, name) <= 180.0:
+                raise ValueError(f"{name} must be between 0 and 180 degrees.")
+        thetas = build_points([(c.theta_start_deg, c.theta_stop_deg, c.theta_step_deg)])
+        phis = build_points([(c.phi_start_deg, c.phi_stop_deg, c.phi_step_deg)])
+        # Grafik ekseni: tek açı taranıyorsa o açı, ikisi de taranıyorsa nokta numarası
+        if len(thetas) == 1:
+            label, x = "φ (deg)", lambda i, th, ph: ph
+        elif len(phis) == 1:
+            label, x = "θ (deg)", lambda i, th, ph: th
+        else:
+            label, x = "nokta # (θ dış, φ iç)", lambda i, th, ph: i
+        points = [(c.tp_b_oe, th, ph, x(i, th, ph))
+                  for i, (th, ph) in enumerate(((th, ph) for th in thetas for ph in phis), start=1)]
+        self.vector_sweep(path, points, label)
+
+    def vector_sweep(self, path, points, x_label):
+        """points: [(|B|, θ, φ, grafik_x)]. Önce bütün hedefleri limitlere karşı kontrol eder."""
+        c = self.cfg
+        targets = []
+        for b, theta, phi, _ in points:
+            xyz = spherical_to_cartesian_oe(b, theta, phi)
+            if c.total_field_limit_oe is not None and b > c.total_field_limit_oe:
+                raise RuntimeError(f"|B|={b:.3f} Oe exceeds total-field limit {c.total_field_limit_oe} Oe.")
+            for axis, v in zip("XYZ", xyz):
+                limit = c.axis_hard_limit_oe.get(axis)
+                if limit is not None and abs(v) > limit:
+                    raise RuntimeError(f"{axis} target {v:.3f} Oe exceeds hard limit {limit} Oe.")
+            targets.append(xyz)
+        print("All vector targets passed software limits. ✅")
+
+        e9 = ".9e"
+        table = Table(path, [("SampleTemp_K", 16, e9), ("VTI_Temp_K", 14, e9), ("MagnetTemp_K", 14, e9),
+                             ("Bmag_Target_Oe", 18, e9), ("Theta_Target_deg", 18, e9), ("Phi_Target_deg", 18, e9),
+                             ("Bx_Target_Oe", 16, e9), ("By_Target_Oe", 16, e9), ("Bz_Target_Oe", 16, e9),
+                             ("Bmag_Actual_Oe", 18, e9), ("Theta_Actual_deg", 18, e9), ("Phi_Actual_deg", 18, e9),
+                             ("Bx_Oe", 14, e9), ("By_Oe", 14, e9), ("Bz_Oe", 14, e9), ("Freq_GHz", 14, e9)],
+                      c.traces, align=">")
+        self.prepare_temperature()
+        self.setup_vna()
+        status = self.checked_status()
+        self.check_sample(status, c.target_temp_k)
+        baseline = self.magnet_temp(status)
+        table.create()
+        try:
+            for axis in ("X", "Y", "Z"):
+                self.atto.start_field_control(axis)
+            for index, ((b, theta, phi, x), xyz) in enumerate(zip(points, targets), start=1):
+                self.checkpoint(index, len(points))
+                print(f"\n{'=' * 78}\nVECTOR POINT {index}/{len(points)} | |B| = {b:.3f} Oe | "
+                      f"theta = {theta:.3f} | phi = {phi:.3f}\n{'=' * 78}")
+                self.snapshot(c.target_temp_k, baseline)
+                for axis, v in zip("XYZ", xyz):
+                    self.set_axis(axis, v)
+                for axis, v in zip("XYZ", xyz):
+                    self.wait_axis_stable(axis, v)
+                self.settle(c.field_settle_s)
+                sample_T, magnet_T = self.snapshot(c.target_temp_k, baseline)
+                vti_T = self.atto.read_vti()
+                bx, by, bz = self.read_xyz()
+                self.check_field((bx, by, bz), xyz)
+                b_act, th_act, ph_act = cartesian_to_spherical_oe(bx, by, bz)
+                print(f"|B| actual = {b_act:.3f} Oe | theta = {th_act:.3f} | phi = {ph_act:.3f}")
+                freq, data = self.measure()
+                self.save(table, [sample_T, vti_T, magnet_T, b, theta, phi, *xyz,
+                                  b_act, th_act, ph_act, bx, by, bz], freq, data)
+                self.emit(index=index, total=len(points), x=x, x_label=x_label,
+                          freq_hz=freq, data=data, sample_T=sample_T, Bx=bx, By=by, Bz=bz)
+        finally:
+            if c.return_field_to_zero:
+                self.zero_all()
+
+    def power(self, path):
+        c = self.cfg
+        points = build_points([(c.power_start_dbm, c.power_stop_dbm, c.power_step_db)])
+        if max(points) > c.max_source_power_dbm + 1e-12:
+            raise RuntimeError("Requested power exceeds max_source_power_dbm.")
+        table = Table(path, [("RequestedPower_dBm", 20, ".6f"), ("ActualPower_dBm", 18, ".6f"),
+                             ("SampleTempBefore_K", 20, ".6f"), ("SampleTempAfter_K", 19, ".6f"),
+                             ("VTI_Temp_K", 14, ".6f"), ("MagnetTemp_K", 14, ".6f"), ("Freq_GHz", 14, ".9f")],
+                      c.traces)
+        self.setup_vna(power_dbm=points[0])
+        print("Turning RF OUTPUT OFF until temperature is stable...")
+        self.vna.set_rf(False)
+        table.create()
+        self.goto_temperature(c.target_temp_k)
+        self.check_sample(self.checked_status(), c.target_temp_k)
+        for index, requested in enumerate(points, start=1):
+            self.checkpoint(index, len(points))
+            print(f"\n{'=' * 78}\nPOWER POINT {index}/{len(points)} | REQUESTED = {requested:+.2f} dBm\n{'=' * 78}")
+            self.check_sample(self.checked_status(), c.target_temp_k)
+            self.step("Güç", f"{requested:+.2f} dBm yazılıyor")
+            actual = self.vna.set_power(requested, c.max_source_power_dbm, c.power_readback_tol_db)
+            if not self.vna.rf_state():
+                self.vna.set_rf(True)
+            self.settle(c.power_settle_s)
+            status = self.checked_status()
+            T_before = self.check_sample(status, c.target_temp_k)
+            vti_T = self.atto.read_vti()
+            magnet_T = self.magnet_temp(status)
+            freq, data = self.measure()
+            T_after = float(self.checked_status()["SampleTemperature"])
+            print(f"Sample T after sweep = {T_after:.4f} K | dT = {T_after - c.target_temp_k:+.4f} K")
+            self.save(table, [requested, actual, T_before, T_after, vti_T, magnet_T], freq, data)
+            self.emit(index=index, total=len(points), x=requested, x_label="Power (dBm)",
+                      freq_hz=freq, data=data, sample_T=T_after)
+            if abs(T_after - c.target_temp_k) > c.temp_tol_k:
+                raise RuntimeError(f"Sample temperature left the allowed range during the VNA sweep "
+                                   f"(T_after={T_after:.4f} K). Completed point saved; next power NOT attempted.")
+
+    def temperature(self, path):
+        c = self.cfg
+        points = [float(v) for v in c.temperature_points_k]
+        if not points or not all(np.isfinite(points)):
+            raise ValueError("temperature_points_k must be a non-empty list of finite numbers.")
+        table = Table(path, [("TargetTemp_K", 14, ".6f"), ("SampleTemp_K", 14, ".6f"), ("VTI_Temp_K", 14, ".6f"),
+                             ("MagnetTemp_K", 14, ".6f"), ("Freq_GHz", 14, ".9f")], c.traces)
+        self.setup_vna()
+        table.create()
+        for index, target in enumerate(points, start=1):
+            self.checkpoint(index, len(points))
+            print(f"\n{'=' * 78}\nTEMPERATURE POINT {index}/{len(points)} | TARGET = {target:.4f} K\n{'=' * 78}")
+            self.goto_temperature(target)
+            status = self.checked_status()
+            sample_T = self.check_sample(status, target)
+            vti_T = self.atto.read_vti()
+            magnet_T = self.magnet_temp(status)
+            freq, data = self.measure()
+            self.save(table, [target, sample_T, vti_T, magnet_T], freq, data)
+            self.emit(index=index, total=len(points), x=target, x_label="T (K)",
+                      freq_hz=freq, data=data, sample_T=sample_T)
+        if c.return_to_start_temp:
+            print(f"\nRETURNING SAMPLE TO {c.return_temp_k:.4f} K")
+            if c.rf_off_before_return:
+                self.vna.set_rf(False)
+            self.goto_temperature(c.return_temp_k)
+            self.check_sample(self.checked_status(), c.return_temp_k)
+            print(f">>> SAMPLE RETURNED TO {c.return_temp_k:.4f} K ✅")
+
+
+KINDS = {"Field": "field", "Vector |B|": "vector", "Theta-Phi": "theta_phi",
+         "Power": "power", "Temperature": "temperature"}
+
+
+def preflight(cfg, kind):
+    """Deney başlamadan bütün hedefleri kontrol eder (form, kuyruk ve run() başında). Hata: ValueError.
+    Motorlar aynı kontrolleri yine yapar; bu, saatlerce bekledikten sonra hata almamak için."""
+    from .vna import validate_traces
+    from .config import check_types
+    c = cfg
+    check_types(c)                 # bozuk / elle düzenlenmiş json: tip ve sonlu sayı kontrolü
+    validate_traces(c.traces)
+    if c.temperature_mode not in ("SET_AND_WAIT", "CHECK_ONLY"):
+        raise ValueError(f"Sıcaklık modu SET_AND_WAIT ya da CHECK_ONLY olmalı, '{c.temperature_mode}' değil.")
+    if c.rf_power_dbm > c.max_source_power_dbm and kind != "power":
+        raise ValueError(f"RF güç {c.rf_power_dbm:g} dBm > Maks. kaynak gücü {c.max_source_power_dbm:g} dBm.")
+    name = os.path.basename(c.data_file.strip())
+    if re.search(r'[<>:"|?*]', name):
+        raise ValueError(f"Dosya adında kullanılamayan karakter var: {name!r}")
+    limits =c.axis_hard_limit_oe if c.axis_hard_limit_oe is not None else {}
+    if not isinstance(limits, dict):
+        raise ValueError("Eksen sınırları {'X': ..., 'Y': ..., 'Z': ...} biçiminde olmalı.")
+
+    def check_xyz(xyz):
+        b = float(np.sqrt(sum(v * v for v in xyz)))
+        if c.total_field_limit_oe is not None and b > c.total_field_limit_oe + 1e-9:
+            raise ValueError(f"|B| = {b:.3f} Oe, Toplam |B| sınırı {c.total_field_limit_oe} Oe'yi aşıyor.")
+        for axis, v in zip("XYZ", xyz):
+            limit = limits.get(axis)
+            if limit is not None and abs(v) > limit + 1e-9:
+                raise ValueError(f"{axis} = {v:.3f} Oe, eksen sınırı {limit} Oe'yi aşıyor.")
+
+    n = count_points(c, kind)
+    if n == 0:
+        raise ValueError("Taranacak nokta yok.")
+    if kind == "field":
+        if c.adaptive_fine_step_oe < 0:
+            raise ValueError("Adaptive ince adım negatif olamaz (0 = kapalı).")
+        for axis in c.axis_order:
+            if axis not in AXIS_TO_ID:
+                raise ValueError(f"Bilinmeyen eksen: {axis}")
+            for start, stop, step in c.field_segments_oe.get(axis, []):
+                if c.adaptive_fine_step_oe > 0 and start != stop and c.adaptive_fine_step_oe >= abs(step):
+                    raise ValueError(f"Adaptive ince adım ({c.adaptive_fine_step_oe:g} Oe) kaba adımdan "
+                                     f"({abs(step):g} Oe, {axis} ekseni) küçük olmalı.")
+            for v in build_points(c.field_segments_oe.get(axis, [])):
+                check_xyz(tuple(v if a == axis else 0.0 for a in "XYZ"))
+    elif kind in ("vector", "theta_phi"):
+        if kind == "vector":
+            if min(c.b_start_oe, c.b_stop_oe) < 0:
+                raise ValueError("|B| negatif olamaz; yönü θ/φ ile ver.")
+            targets = [(b, c.theta_deg, c.phi_deg) for b in build_points([(c.b_start_oe, c.b_stop_oe, c.b_step_oe)])]
+            thetas = [c.theta_deg]
+        else:
+            if c.tp_b_oe < 0:
+                raise ValueError("|B| negatif olamaz.")
+            thetas = build_points([(c.theta_start_deg, c.theta_stop_deg, c.theta_step_deg)])
+            phis = build_points([(c.phi_start_deg, c.phi_stop_deg, c.phi_step_deg)])
+            targets = [(c.tp_b_oe, th, ph) for th in thetas for ph in phis]
+        if not all(0.0 <= th <= 180.0 for th in thetas):
+            raise ValueError("θ 0–180° aralığında olmalı.")
+        for target in targets:
+            check_xyz(spherical_to_cartesian_oe(*target))
+    elif kind == "power":
+        top = max(build_points([(c.power_start_dbm, c.power_stop_dbm, c.power_step_db)]))
+        if top > c.max_source_power_dbm + 1e-12:
+            raise ValueError(f"Güç {top:g} dBm > Maks. kaynak gücü {c.max_source_power_dbm:g} dBm.")
+    else:
+        points = [float(v) for v in c.temperature_points_k]
+        if not all(np.isfinite(points)) or min(points) < 1.3 or max(points) > 300:
+            raise ValueError("Sıcaklık noktaları 1.3–300 K aralığında olmalı.")
+    return n
+
+
+def safe_name(text):
+    """Dosya adına uygun hale getirir: 'YIG #3 / film' -> 'YIG_3_film'."""
+    return re.sub(r"[^\w.-]+", "_", text.strip()).strip("_")
+
+
+def data_path(cfg, kind):
+    sample = safe_name(getattr(cfg, "sample_name", ""))
+    series = safe_name(getattr(cfg, "series", ""))
+    tag = f"{series}-{cfg.series_index:02d}_" if series else ""     # YIG_seri1-03_field_tarih.txt
+    auto = f"{sample + '_' if sample else ''}{tag}{kind}_{datetime.now():%Y%m%d_%H%M%S}.txt"
+    name = cfg.data_file.strip() or auto
+    return name if os.path.isabs(name) else os.path.join(cfg.output_dir, name)
+
+
+# ------------------------------------------------------------------
+# Ön izleme: nokta sayısı, süre ve disk tahmini (GUI'deki özet satırı, kuyruk toplamı, disk kontrolü)
+# ------------------------------------------------------------------
+
+def parse_values(text, as_int=False):
+    """'1.65, 3, 5', 'başla:bitir:adım' (bitir dahil) ya da karışık: '1.65:3:0.5, 5, 10'."""
+    values = []
+    for token in text.replace(";", ",").split(","):
+        token = token.strip()
+        if not token:
+            continue
+        if ":" in token:
+            parts = [float(t) for t in token.split(":")]
+            if len(parts) != 3:
+                raise ValueError(f"'{token}': aralık başla:bitir:adım olmalı")
+            values += [v for v in build_points([parts]) if not (values and np.isclose(values[-1], v))]
+        else:
+            values.append(float(token))
+    return [int(round(v)) for v in values] if as_int else values
+
+
+def format_values(values):
+    """Eşit aralıklı listeyi 'a:b:adım' olarak kısaltır (parse_values'un tersi); değilse virgüllü liste."""
+    values = [float(v) for v in values]
+    if len(values) >= 3:
+        step = round(values[1] - values[0], 9)
+        if step and np.allclose(np.diff(values), step, rtol=0, atol=1e-9):
+            text = f"{values[0]:g}:{values[-1]:g}:{step:g}"
+            if np.allclose(parse_values(text), values):
+                return text
+    return ", ".join(f"{v:g}" for v in values)
+
+
+def count_points(cfg, kind):
+    c = cfg
+    if kind == "field":
+        return sum(len(build_points(c.field_segments_oe.get(a, []))) for a in c.axis_order)
+    if kind == "vector":
+        return len(build_points([(c.b_start_oe, c.b_stop_oe, c.b_step_oe)]))
+    if kind == "theta_phi":
+        return (len(build_points([(c.theta_start_deg, c.theta_stop_deg, c.theta_step_deg)]))
+                * len(build_points([(c.phi_start_deg, c.phi_stop_deg, c.phi_step_deg)])))
+    if kind == "power":
+        return len(build_points([(c.power_start_dbm, c.power_stop_dbm, c.power_step_db)]))
+    return len(c.temperature_points_k)
+
+
+POINT_OVERHEAD_S = 3.0   # ponytail: kaba sabit (VISA aktarımı, durum okuma); gerçek ölçüm sürelerine göre ayarla
+
+
+def estimate_s(cfg, kind):
+    """En az süre (s). Alan rampası ve sıcaklığın oturma süresi bilinmediği için gerçek süre daha uzun olur."""
+    c = cfg
+    sweep = c.points / max(c.ifbw_hz, 1e-9) * 1.15 * (c.averaging_count if c.averaging_on else 1)
+    per_point = sweep + POINT_OVERHEAD_S
+    if kind in ("field", "vector", "theta_phi"):
+        per_point += c.field_stable_hits * c.field_poll_s + c.field_settle_s
+    elif kind == "power":
+        per_point += c.power_settle_s
+    else:
+        per_point += c.temp_stable_hits * c.temp_poll_s + c.temp_thermal_lag_s
+    return count_points(cfg, kind) * per_point
+
+
+FIXED_COLS = {"field": 7, "vector": 16, "theta_phi": 16, "power": 7, "temperature": 5}
+
+
+def estimate_bytes(cfg, kind):
+    row = FIXED_COLS[kind] * 17 + sum(width + 1 for *_, width in trace_columns(cfg.traces))
+    return count_points(cfg, kind) * cfg.points * row
+
+
+def format_duration(seconds):
+    minutes = int(round(seconds / 60))
+    return f"{minutes} dk" if minutes < 60 else f"{minutes // 60} sa {minutes % 60} dk"
+
+
+def run(kind, cfg, atto, vna, on_point=None, on_step=None):
+    """kind: field | vector | theta_phi | power | temperature. Sonunda RF her durumda kapatılır.
+    PAUSE burada temizlenmez: kuyrukta bir sonraki işin başında da duraklayabilsin."""
+    STOP.clear()
+    exp = Experiment(cfg, atto, vna, on_point, on_step)
+    exp.step("Hazırlık", kind)
+    path = data_path(cfg, kind)
+    start = time.perf_counter()
+    print(f"\n{'=' * 78}\n{kind.upper()} SWEEP START\nData file: {path}\n{'=' * 78}")
+    try:
+        preflight(cfg, kind)
+        getattr(exp, kind)(path)
+        print(f"\n{'=' * 78}\n{kind.upper()} SWEEP FINISHED ✅\nData file: {path}\n{'=' * 78}")
+        return path
+    except Exception as error:
+        print(f"\n{'!' * 78}\nEXPERIMENT ERROR / ABORT\n{error}\n{'!' * 78}")
+        raise
+    finally:
+        exp.step("Güvenli kapanış", "RF OFF")
+        exp.cleanup("RF OFF", lambda: vna.set_rf(False))
+        print("Elapsed:", format_elapsed(time.perf_counter() - start))
+
+
+# ------------------------------------------------------------------
+# Kuyruk yardımcı adımları (deney değil): bekle, sıcaklığa git, alanı sıfırla, RF kapat
+# ------------------------------------------------------------------
+
+QUEUE_STEPS = {"Bekle": "dk", "Sıcaklığa git": "K", "Alanı sıfırla": "", "RF kapat": ""}
+
+
+def check_step(label, param):
+    if label not in QUEUE_STEPS:
+        raise ValueError(f"Bilinmeyen kuyruk adımı: {label}")
+    if label == "Bekle" and not (param is not None and 0 < float(param) <= 7 * 24 * 60):
+        raise ValueError("Bekleme 0 dk ile 7 gün arasında olmalı.")
+    if label == "Sıcaklığa git" and not (param is not None and 1.3 <= float(param) <= 300):
+        raise ValueError("Sıcaklık 1.3–300 K aralığında olmalı.")
+
+
+def step_text(label, param):
+    if label == "Bekle":
+        return f"⏱ Bekle {param:g} dk"
+    if label == "Sıcaklığa git":
+        return f"🌡 Sıcaklığa git: {param:g} K (oturana kadar bekler)"
+    return {"Alanı sıfırla": "🧲 Alanı sıfırla: bütün eksenler 0 Oe", "RF kapat": "📡 RF kapat"}[label]
+
+
+def step_estimate(label, param, cfg):
+    """En az süre (s)."""
+    if label == "Bekle":
+        return float(param) * 60
+    if label == "Sıcaklığa git":
+        return cfg.temp_stable_hits * cfg.temp_poll_s + cfg.temp_thermal_lag_s
+    return 10.0
+
+
+def run_step(label, param, cfg, atto, vna, on_step=None):
+    """Kuyruktaki yardımcı adımı çalıştırır. ABORT/PAUSE deneylerdeki gibi çalışır."""
+    check_step(label, param)
+    exp = Experiment(cfg, atto, vna, on_step=on_step)
+    exp.checkpoint(1, 1)
+    print(f"\n{'=' * 78}\nKUYRUK ADIMI: {step_text(label, param)}\n{'=' * 78}")
+    if label == "Bekle":
+        exp.countdown("Oturma", "kuyruk beklemesi", float(param) * 60)
+    elif label == "Sıcaklığa git":
+        exp.goto_temperature(float(param))
+    elif label == "Alanı sıfırla":
+        exp.zero_all()
+        actual = exp.read_xyz()
+        limit = max(10 * cfg.field_tol_oe, 5.0)
+        if any(abs(v) > limit for v in actual):
+            raise RuntimeError(f"Alan sıfıra inmedi: {actual} Oe. attoDRY'yi kontrol et.")
+    else:
+        vna.set_rf(False)
+    print(f">>> ADIM BİTTİ ✅ {step_text(label, param)}")

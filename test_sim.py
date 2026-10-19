@@ -1,0 +1,323 @@
+# Dört deneyi simülasyonda uçtan uca koşturur ve TXT satır sayılarını kontrol eder.
+# Çalıştır: python test_sim.py
+
+import os
+import tempfile
+import threading
+
+import numpy as np
+
+from lab.config import Config
+from lab.sim import FakeAtto, FakeVisa
+from lab.vna import Vna
+from lab import sweeps
+
+
+def make(tmp, **kw):
+    cfg = Config(**{**dict(output_dir=tmp, points=51, temp_poll_s=0.1, temp_thermal_lag_s=0, temp_stable_hits=2,
+                           field_poll_s=0.05, field_settle_s=0, use_state_recall=False,
+                           traces=["CH1_S21_MLOG", "CH1_S21_PHAS", "CH1_S21_POL", "CH1_S21_GDEL", "CH1_S21_SWR"]),
+                    **kw})
+    atto = FakeAtto().connect()
+    atto.TAU_S = 0.3
+    return cfg, atto, Vna("SIM", resource=FakeVisa(atto, sweep_s=0))
+
+
+def rows(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read().splitlines()
+
+
+def test_analysis():
+    import numpy as np
+    from lab.analysis import find_resonance
+    f = np.linspace(12e9, 13e9, 2001)
+    f0, width = 12.4e9, 20e6
+    s = 1 - 0.8 / (1 + 2j * (f - f0) / width)                 # |S|² çukuru: FWHM = width
+    r = find_resonance(f, 20 * np.log10(np.abs(s)), "MLOG")
+    assert r["kind"] == "dip" and abs(r["f0"] - f0) < 1e6, r
+    assert abs(r["fwhm"] / width - 1) < 0.03, r                # 1-|S|² Lorentz: FWHM = width
+    peak = find_resonance(f, 1 / (1 + ((f - f0) / (width / 2)) ** 2), "MLIN")
+    assert peak["kind"] == "peak" and abs(peak["f0"] - f0) < 1e6 and abs(peak["fwhm"] / width - 0.64) < 0.05, peak
+    assert find_resonance(f, np.ones_like(f), "MLIN") is None
+    print("OK analysis")
+
+
+def test_helpers():
+    pv, fv = sweeps.parse_values, sweeps.format_values
+    assert pv("1.65, 3, 5") == [1.65, 3, 5]
+    assert np.allclose(pv("1:2:0.5, 5"), [1, 1.5, 2, 5])
+    assert np.allclose(pv("1:2:0.5, 2:3:0.5"), [1, 1.5, 2, 2.5, 3])      # sınırdaki tekrar atılır
+    assert pv("2:10:4", as_int=True) == [2, 6, 10]
+    default = Config().temperature_points_k
+    assert fv(default) == "1.65:16.95:0.3" and np.allclose(pv(fv(default)), default), fv(default)
+    assert fv([1.65, 2, 5]) == "1.65, 2, 5"
+    for bad in ("1:2", "a, b", "1:2:-1"):
+        try:
+            pv(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    assert sweeps.safe_name(" YIG #3 / film ") == "YIG_3_film"
+    cfg = Config(sample_name="YIG #3", output_dir="out")
+    assert os.path.basename(sweeps.data_path(cfg, "field")).startswith("YIG_3_field_")
+    assert sweeps.format_duration(90 * 60) == "1 sa 30 dk" and sweeps.format_duration(300) == "5 dk"
+    print("OK helpers")
+
+
+def raises(fn, *args, text=""):
+    try:
+        fn(*args)
+    except (ValueError, RuntimeError) as error:
+        assert text in str(error), (text, str(error))
+        return
+    raise AssertionError(f"{fn.__name__}{args} hata vermedi")
+
+
+def test_telegram():
+    """Ağa çıkmadan: komut ayrıştırma, yetki, eski komutları yok sayma."""
+    import time
+    from lab import notify
+    c = notify.command_of
+    assert c("/durum") == "durum" and c("/Durum@kubitlab_bot ek") == "durum" and c("/status") == "durum"
+    assert c("/sıcaklık") == "sicaklik" and c("/yardım") == "yardim" and c("/start") == "yardim"
+    assert c("merhaba") is None and c("") is None and c(None) is None
+    assert all(name.isascii() and name.islower() for name in notify.COMMANDS)    # Telegram kuralı
+
+    sent, got = [], []
+    real_reply, real_ids = notify.reply, list(notify.CHAT_IDS)
+    notify.reply = lambda chat, text: sent.append((chat, text))
+    notify.CHAT_IDS[:] = [111]
+    try:
+        bot = notify.Bot(lambda chat, command: got.append((chat, command)))
+        now = int(time.time())
+        msg = lambda chat, text, date=now: {"message": {"chat": {"id": chat}, "text": text, "date": date}}
+        bot.handle(msg(111, "/durum"))
+        bot.handle(msg(111, "/abort", date=now - 3600))        # program açılmadan önceki komut
+        bot.handle(msg(999, "/abort"))                          # yetkisiz
+        bot.handle(msg(999, "/abort"))                          # id'si bir kez söylenir
+        bot.handle(msg(111, "selam"))
+        assert got == [(111, "durum")], got
+        assert len(sent) == 1 and sent[0][0] == 999 and "999" in sent[0][1], sent
+    finally:
+        notify.reply = real_reply
+        notify.CHAT_IDS[:] = real_ids
+    print("OK telegram")
+
+
+def test_human_errors(tmp):
+    """Yanlış girişler deney başlamadan yakalanmalı; dışarıdan müdahale ölçümü durdurmalı."""
+    raises(sweeps.build_points, [(0, 10000, 0.001)], text="Çok fazla nokta")
+    pf = sweeps.preflight
+    lim = {"X": 500, "Y": 500, "Z": 1000}
+    seg = {"X": [], "Y": [], "Z": [(0, 1500, 500)]}
+    raises(pf, Config(axis_hard_limit_oe=lim, field_segments_oe=seg), "field", text="Z = 1500")
+    assert pf(Config(axis_hard_limit_oe=lim, field_segments_oe={"X": [], "Y": [], "Z": [(0, 1000, 500)]}), "field") == 3
+    raises(pf, Config(total_field_limit_oe=20, b_stop_oe=30), "vector", text="Toplam |B|")
+    raises(pf, Config(rf_power_dbm=5), "field", text="Maks. kaynak")
+    raises(pf, Config(power_stop_dbm=3), "power", text="Maks. kaynak")
+    raises(pf, Config(temperature_points_k=[1.65, 500]), "temperature", text="1.3–300")
+    raises(pf, Config(traces=[]), "field")
+    raises(pf, Config(data_file="olcum:1.txt"), "field", text="karakter")
+    raises(pf, Config(axis_hard_limit_oe=500), "field", text="Eksen sınırları")
+    raises(pf, Config(points=2.5), "field", text="Nokta sayısı")             # elle bozulmuş json
+    raises(pf, Config(averaging_on="false"), "field", text="Averaging")      # 'false' metni True sayılmamalı
+    raises(pf, Config(ifbw_hz=float("nan")), "field", text="IF bant")
+    raises(pf, Config(magnet_temp_max_k="5"), "field", text="sayı ya da boş")
+    raises(pf, Config(adaptive_fine_step_oe=10), "field", text="kaba adımdan")   # varsayılan kaba adım 10 Oe
+    assert pf(Config(axis_hard_limit_oe=None, adaptive_fine_step_oe=5), "field") == 4
+
+    # VNA ön panelinden müdahale: frekans değişirse / RF kapanırsa ölçüm kaydedilmemeli
+    cfg, atto, vna = make(tmp)
+    vna.setup(cfg)
+    vna.measure()                                   # değişiklik yok: geçer
+    vna.res.s["CENT"] += 1e6
+    raises(vna.measure, text="start frekans")
+    vna.res.s["CENT"] -= 1e6
+    vna.res.s["OUTP"] = 0
+    raises(vna.measure, text="RF OUTPUT kapalı")
+    raises(vna.setup, Config(rf_power_dbm=5, max_source_power_dbm=0, use_state_recall=False), text="software limit")
+
+    # attoDRY'den alan değiştirilirse ölçüm yapılmamalı; küçük gürültü sorun olmamalı
+    exp = sweeps.Experiment(cfg, atto, vna)
+    exp.check_field((0.1, -0.2, 100.3), (0, 0, 100))
+    raises(exp.check_field, (0, 0, 250), (0, 0, 100), text="Z alanı")
+    print("OK human errors / tampering")
+
+
+def test_steps_and_checks(tmp):
+    """Kuyruk yardımcı adımları ve cihaz testi."""
+    from lab.check import run_checks
+    cfg, atto, vna = make(tmp, axis_hard_limit_oe={"X": 500, "Y": 500, "Z": 500})
+    results = run_checks(cfg, atto, vna)
+    assert all(level == "ok" for level, *_ in results), [r for r in results if r[0] != "ok"]
+    assert len(results) == 13, len(results)
+    vna.set_rf(True)
+    atto.set_field_oe("Z", 30)
+    import time
+    time.sleep(0.6)
+    warned = {name for level, name, _ in run_checks(Config(output_dir=tmp), atto, vna) if level == "warn"}
+    assert warned == {"VNA RF çıkışı", "Mıknatıs alanı", "Eksen sınırları"}, warned
+
+    sweeps.run_step("Alanı sıfırla", None, cfg, atto, vna)
+    assert all(abs(h) < 1.5 for h in atto.H.values())
+    sweeps.run_step("RF kapat", None, cfg, atto, vna)
+    assert not vna.rf_state()
+    sweeps.run_step("Sıcaklığa git", 1.8, cfg, atto, vna)
+    assert abs(atto.T - 1.8) < 0.05, atto.T
+    start = time.monotonic()
+    sweeps.run_step("Bekle", 0.01, cfg, atto, vna)          # 0.6 s
+    assert 0.5 < time.monotonic() - start < 3
+    raises(sweeps.check_step, "Bekle", 0, text="7 gün")
+    raises(sweeps.check_step, "Sıcaklığa git", 500, text="1.3–300")
+    threading.Timer(0.5, sweeps.STOP.set).start()          # ABORT beklemeyi kesmeli
+    try:
+        sweeps.run_step("Bekle", 1, cfg, atto, vna)
+        raise AssertionError("abort ignored")
+    except sweeps.Aborted:
+        sweeps.STOP.clear()
+    print("OK queue steps + device check")
+
+
+def test_series(tmp):
+    """Seri: dosya adı etiketi, _config.json'dan seriyi bulma, rezonans eğrileri ve CSV."""
+    from lab.analysis import find_series, series_curves, write_series_csv
+    folder = os.path.join(tmp, "seri")
+    for index, power in enumerate((-27.0, -17.0), start=1):
+        cfg, atto, vna = make(folder, temperature_mode="CHECK_ONLY", rf_power_dbm=power, points=201,
+                              field_segments_oe={"X": [], "Y": [], "Z": [(0, 20, 10)]},
+                              series="seri A", series_index=index, series_params=["rf_power_dbm"])
+        sweeps.preflight(cfg, "field")
+        path = sweeps.data_path(cfg, "field")
+        assert os.path.basename(path).startswith("seri_A-0%d_field_" % index), path
+        cfg.data_file = path
+        os.makedirs(folder, exist_ok=True)
+        cfg.save(os.path.splitext(path)[0] + "_config.json")
+        sweeps.run("field", cfg, atto, vna)
+    Config(series="").save(os.path.join(folder, "tek_config.json"))       # seri olmayan: katılmamalı
+    with open(os.path.join(folder, "bozuk_config.json"), "w") as f:
+        f.write("{bozuk")
+    raises(sweeps.preflight, Config(series_index="3"), "field", text="series_index")
+
+    found = find_series(folder)
+    assert list(found) == ["seri A"] and [e[0] for e in found["seri A"]] == [1, 2], found
+    curves = series_curves(found["seri A"])
+    assert all("error" not in c for c in curves), curves
+    assert [c["label"] for c in curves] == ["RF güç=-27", "RF güç=-17"], [c["label"] for c in curves]
+    a, b = curves
+    assert a["trace"] == "CH1_S21_MLOG" and a["x_label"] == "Bz_Oe" and len(a["x"]) == 3, a
+    assert np.all(np.diff(a["f0"]) > 0), a["f0"]                     # sim: f0 alanla artar
+    shift = np.mean(b["f0"] - a["f0"])                                  # sim: 2 MHz/dBm
+    assert 10e6 < shift < 30e6, shift
+    csv = os.path.join(folder, "ozet.csv")
+    write_series_csv(csv, curves)
+    lines = rows(csv)
+    assert lines[0] == "sira,rf_power_dbm,Bz_Oe,f0_Hz,FWHM_Hz,Q" and len(lines) == 7, lines[:2]
+    print("OK series")
+
+
+def test_adaptive(tmp):
+    """Adaptive alan: sadece rezonansın değiştiği aralıklar sıklaşır; sim'de ince noktalar dosyaya eklenir."""
+    r = lambda f0, depth=0.5: {"f0": f0, "depth": depth}
+    found = [(0, r(10e9)), (100, r(10e9 + 0.5e6)), (200, r(10e9 + 5e6)), (300, None), (400, None)]
+    assert sweeps.adaptive_points(found, 50) == [250, 150], sweeps.adaptive_points(found, 50)
+    assert sweeps.adaptive_points([(0, r(1e10, 0.5)), (100, r(1e10, 0.1))], 25) == [75, 50, 25]   # derinlik değişti
+    assert sweeps.adaptive_points(found, 0) == []
+    cfg, atto, vna = make(tmp, data_file="adaptive.txt", temperature_mode="CHECK_ONLY", adaptive_fine_step_oe=5,
+                          field_segments_oe={"X": [], "Y": [], "Z": [(0, 20, 10)]})
+    seen = []
+    path = sweeps.run("field", cfg, atto, vna, on_point=seen.append)
+    xs = [p["x"] for p in seen]
+    assert xs[:3] == [0, 10, 20] and sorted(xs[3:]) == [5, 15], xs     # sim: f0 8 MHz/Oe kayar -> hepsi sıklaşır
+    assert len(rows(path)) == 1 + 5 * cfg.points
+    assert all(abs(h) < 1.5 for h in atto.H.values()) and not vna.rf_state()
+    print("OK adaptive field")
+
+
+def main():
+    assert sweeps.build_points([(0, 30, 10), (30, -10, -20)]) == [0, 10, 20, 30, 10, -10]
+    assert sweeps.build_points([(5, 5, 0)]) == [5]
+    test_analysis()
+    test_helpers()
+    test_telegram()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        test_human_errors(tmp)
+        test_steps_and_checks(tmp)
+        test_series(tmp)
+        test_adaptive(tmp)
+        cases = {
+            "field": (dict(temperature_mode="CHECK_ONLY", axis_order=["Z", "X"],
+                           field_segments_oe={"X": [(0, 10, 10)], "Y": [], "Z": [(0, 20, 10)]}), 5),
+            "vector": (dict(temperature_mode="CHECK_ONLY", b_stop_oe=20), 3),
+            "theta_phi": (dict(temperature_mode="CHECK_ONLY", tp_b_oe=20, theta_start_deg=0, theta_stop_deg=90,
+                               theta_step_deg=45, phi_start_deg=0, phi_stop_deg=90, phi_step_deg=90), 6),
+            "power": (dict(power_start_dbm=-10, power_stop_dbm=-8), 3),
+            "temperature": (dict(temperature_points_k=[1.65, 1.8]), 2),
+        }
+        for kind, (kw, n_points) in cases.items():
+            cfg, atto, vna = make(tmp, data_file=f"{kind}.txt", **kw)
+            seen = []
+            path = sweeps.run(kind, cfg, atto, vna, on_point=seen.append)
+            lines = rows(path)
+            header = lines[0].split()
+            assert len(lines) == 1 + n_points * cfg.points, (kind, len(lines))
+            assert len(lines[1].split()) == len(header), kind
+            assert "CH1_S21_POL_REAL" in header and "CH1_S21_POL_IMAG" in header
+            assert len(seen) == n_points and seen[-1]["index"] == n_points
+            assert sweeps.count_points(cfg, kind) == n_points, (kind, sweeps.count_points(cfg, kind))
+            est, real = sweeps.estimate_bytes(cfg, kind), os.path.getsize(path)
+            assert 0.5 < est / real < 2, (kind, est, real)
+            assert sweeps.estimate_s(cfg, kind) > 0
+            assert not vna.rf_state(), f"{kind}: RF left ON"
+            if kind == "theta_phi":   # θ dış, φ iç döngü; her nokta cfg.points satır
+                angles = [tuple(float(v) for v in lines[1 + i * cfg.points].split()[4:6]) for i in range(n_points)]
+                assert angles == [(0, 0), (0, 90), (45, 0), (45, 90), (90, 0), (90, 90)], angles
+            if kind in ("field", "vector", "theta_phi"):
+                assert all(abs(atto.H[i]) < 1.5 for i in atto.H), f"{kind}: magnet not zeroed"
+            # Görüntüleyici aynı dosyayı geri okuyabilmeli
+            from lab.analysis import read_txt, split_points
+            fixed, names, pts = split_points(*read_txt(path))
+            from lab.analysis import default_x
+            spread = {c: float(np.ptp([p[0][c] for p in pts])) for c in fixed}
+            expected = {"field": "Bz_Oe", "vector": "Bmag_Target_Oe", "theta_phi": "Theta_Target_deg",
+                        "power": "RequestedPower_dBm", "temperature": "TargetTemp_K"}[kind]
+            assert default_x(fixed, spread) == expected, (kind, default_x(fixed, spread))
+            assert len(pts) == n_points and "CH1_S21_POL" in names and "CH1_S21_MLOG" in names, (kind, names)
+            assert isinstance(pts[0][2]["CH1_S21_POL"], dict) and len(pts[0][1]) == cfg.points
+            print(f"OK {kind}: {n_points} points, {len(lines) - 1} rows")
+
+        # Mevcut dosyanın üzerine yazmamalı
+        cfg, atto, vna = make(tmp, data_file="field.txt", temperature_mode="CHECK_ONLY")
+        try:
+            sweeps.run("field", cfg, atto, vna)
+            raise AssertionError("overwrite allowed")
+        except FileExistsError:
+            print("OK no-overwrite")
+
+        # ABORT: magnet sıfırlanmalı, RF kapanmalı
+        cfg, atto, vna = make(tmp, data_file="abort.txt", temperature_mode="CHECK_ONLY",
+                              field_segments_oe={"X": [], "Y": [], "Z": [(0, 200, 10)]})
+        threading.Timer(1.5, sweeps.STOP.set).start()
+        try:
+            sweeps.run("field", cfg, atto, vna)
+            raise AssertionError("abort ignored")
+        except sweeps.Aborted:
+            pass
+        assert not vna.rf_state() and all(abs(h) < 1.5 for h in atto.H.values())
+        print("OK abort -> zero + RF off")
+
+        # PAUSE: duraklamalı, RESUME sonrası bitmeli
+        cfg, atto, vna = make(tmp, data_file="pause.txt", temperature_mode="CHECK_ONLY",
+                              field_segments_oe={"X": [], "Y": [], "Z": [(0, 20, 10)]})
+        steps = []
+        sweeps.PAUSE.set()
+        threading.Timer(1.5, sweeps.PAUSE.clear).start()
+        sweeps.run("field", cfg, atto, vna, on_step=lambda name, detail: steps.append(name))
+        assert "Duraklatıldı" in steps and "VNA" in steps and steps[-1] == "Güvenli kapanış", set(steps)
+        assert len(rows(os.path.join(tmp, "pause.txt"))) == 1 + 3 * cfg.points
+        print("OK pause/resume + steps")
+
+
+if __name__ == "__main__":
+    main()

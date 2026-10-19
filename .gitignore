@@ -1,0 +1,26 @@
+# Gizli: Telegram token'ı (lab/gizli_ornek.py'den kopyalanır)
+lab/gizli.py
+
+# Python
+__pycache__/
+*.pyc
+
+# Programın kendi durum dosyaları (her bilgisayarda ayrı)
+last_config.json
+queue.json
+queue.json.bozuk_*
+calisan_deney.json
+son_dosyalar.json
+pencere.ini
+gui.lock
+gui_error.log
+kriyostat_log/
+
+# Repo dışı: kopya klasörü, arkadaşın eski programı, notebook'lar ve PDF'ler
+KOPYALANACAKLAR/
+SENTEZ/
+*.ipynb
+*.pdf
+*.rar
+*.zip
+*.7z

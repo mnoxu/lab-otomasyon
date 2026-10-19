@@ -1,0 +1,346 @@
+# Notebook'lardaki CELL 1 ayarlarının tek kopyası.
+# GUI formu bu sınıftan otomatik üretilir; JSON olarak kaydedilip yüklenebilir.
+
+import os
+import json
+from dataclasses import dataclass, field, asdict, fields
+
+
+@dataclass
+class Config:
+    # --- Numune (dosya adına ve _config.json'a girer) ---
+    sample_name: str = ""
+    operator: str = ""
+    note: str = ""
+
+    # --- Bağlantı ---
+    atto_url: str = "http://192.168.1.1"
+    atto_iface: str = "sample"
+    vna_address: str = "TCPIP0::10.1.13.62::hpib7,16::INSTR"
+    vna_timeout_ms: int = 120000
+
+    # --- Sıcaklık ---
+    temperature_mode: str = "SET_AND_WAIT"   # SET_AND_WAIT | CHECK_ONLY (field/vector)
+    target_temp_k: float = 1.65
+    temp_tol_k: float = 0.025
+    temp_stable_hits: int = 3
+    temp_poll_s: float = 5.0
+    temp_thermal_lag_s: float = 30.0
+    temp_timeout_s: float = 7200.0
+
+    # --- VNA ---
+    use_state_recall: bool = True
+    state_file: str = r"D:\recall_state3.cst"
+    center_ghz: float = 12.8175
+    span_ghz: float = 1.0
+    points: int = 2501
+    ifbw_hz: float = 200.0
+    rf_power_dbm: float = -27.0
+    rec_a_att_db: float = 0.0
+    rec_b_att_db: float = 0.0
+    averaging_on: bool = False
+    averaging_count: int = 4
+    traces: list = field(default_factory=lambda: [
+        "CH1_S22_MLOG", "CH1_S22_PHAS", "CH1_S22_MLIN", "CH1_S22_GDEL"])
+
+    # --- Mıknatıs ---
+    field_tol_oe: float = 1.0
+    field_stable_hits: int = 3
+    field_poll_s: float = 1.0
+    field_settle_s: float = 2.0
+    field_timeout_s: float = 300.0
+    axis_hard_limit_oe: dict = field(default_factory=lambda: {"X": None, "Y": None, "Z": None})
+    total_field_limit_oe: object = None
+    magnet_temp_max_k: object = None
+    magnet_temp_max_rise_k: object = None
+
+    # --- Field sweep ---
+    axis_order: list = field(default_factory=lambda: ["Z"])
+    field_segments_oe: dict = field(default_factory=lambda: {"X": [], "Y": [], "Z": [(0, 30, 10)]})
+    adaptive_fine_step_oe: float = 0.0    # 0 = kapalı; >0: rezonansın değiştiği aralıklar bu adımla yeniden taranır
+
+    # --- Vector (θ/φ) sweep ---
+    b_start_oe: float = 0.0
+    b_stop_oe: float = 30.0
+    b_step_oe: float = 10.0
+    theta_deg: float = 45.0
+    phi_deg: float = 30.0
+    return_field_to_zero: bool = True     # vector + theta-phi
+
+    # --- Theta-Phi sweep (sabit |B|; θ dış döngü, φ iç döngü) ---
+    tp_b_oe: float = 30.0
+    theta_start_deg: float = 0.0
+    theta_stop_deg: float = 90.0
+    theta_step_deg: float = 10.0
+    phi_start_deg: float = 0.0
+    phi_stop_deg: float = 90.0
+    phi_step_deg: float = 10.0
+
+    # --- Power sweep ---
+    power_start_dbm: float = -27.0
+    power_stop_dbm: float = 0.0
+    power_step_db: float = 1.0
+    power_readback_tol_db: float = 0.1
+    power_settle_s: float = 1.0
+    max_source_power_dbm: float = 0.0
+
+    # --- Temperature sweep ---
+    temperature_points_k: list = field(default_factory=lambda: [round(1.65 + 0.3 * i, 2) for i in range(52)])
+    return_to_start_temp: bool = True
+    return_temp_k: float = 1.65
+    rf_off_before_return: bool = True
+
+    # --- Alarmlar + kriyostat kayıt defteri (GUI) ---
+    alarm_sample_max_k: object = None
+    alarm_magnet_max_k: object = None
+    alarm_vti_max_k: object = None
+    alarm_stale_s: float = 30.0          # attoDRY bu kadar süre yeni durum göndermezse alarm
+    alarm_abort: bool = False            # alarm olunca çalışan deneyi ABORT et
+    alarm_sound: bool = True
+    housekeeping_period_s: float = 10.0  # kriyostat_log/*.csv yazma periyodu
+
+    # --- Çıktı ---
+    output_dir: str = os.path.join(os.path.expanduser("~"), "Documents", "olcumler")
+    data_file: str = ""   # boş = otomatik: <deney>_YYYYmmdd_HHMMSS.txt
+
+    # --- Seri (formda yok; "Seri üret" doldurur, dosya adına ve _config.json'a girer) ---
+    series: str = ""                                          # boş = seri değil
+    series_index: int = 0                                     # serideki sıra, 1'den
+    series_params: list = field(default_factory=list)         # seride değişen ayarlar, dıştan içe
+
+    def save(self, path):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(asdict(self), f, indent=2, ensure_ascii=False)
+
+    @classmethod
+    def load(cls, path):
+        with open(path, encoding="utf-8") as f:
+            return cls.from_dict(json.load(f))
+
+    @classmethod
+    def from_dict(cls, data):
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
+
+
+# Sekmelerin üstünde, her zaman görünen alanlar
+SAMPLE_FIELDS = ["sample_name", "operator", "note"]
+
+# GUI'de hangi alan hangi sekmede görünecek
+GROUPS = {
+    "Field": ["field_segments_oe", "adaptive_fine_step_oe", "temperature_mode", "target_temp_k"],
+    "Vector |B|": ["b_start_oe", "b_stop_oe", "b_step_oe", "theta_deg", "phi_deg",
+                   "return_field_to_zero", "temperature_mode", "target_temp_k"],
+    "Theta-Phi": ["tp_b_oe", "theta_start_deg", "theta_stop_deg", "theta_step_deg",
+                  "phi_start_deg", "phi_stop_deg", "phi_step_deg",
+                  "return_field_to_zero", "temperature_mode", "target_temp_k"],
+    "Power": ["power_start_dbm", "power_stop_dbm", "power_step_db", "power_readback_tol_db",
+              "power_settle_s", "max_source_power_dbm", "target_temp_k"],
+    "Temperature": ["temperature_points_k", "return_to_start_temp", "return_temp_k",
+                    "rf_off_before_return"],
+    "VNA": ["center_ghz", "span_ghz", "points", "ifbw_hz", "rf_power_dbm", "rec_a_att_db",
+            "rec_b_att_db", "averaging_on", "averaging_count", "traces",
+            "use_state_recall", "state_file"],
+    "Sıcaklık": ["temp_tol_k", "temp_stable_hits", "temp_poll_s", "temp_thermal_lag_s",
+                 "temp_timeout_s"],
+    "Mıknatıs": ["field_tol_oe", "field_stable_hits", "field_poll_s", "field_settle_s",
+                 "field_timeout_s", "axis_hard_limit_oe", "total_field_limit_oe",
+                 "magnet_temp_max_k", "magnet_temp_max_rise_k"],
+    "Alarmlar": ["alarm_sample_max_k", "alarm_magnet_max_k", "alarm_vti_max_k", "alarm_stale_s",
+                 "alarm_abort", "alarm_sound", "housekeeping_period_s"],
+    "Bağlantı / Çıktı": ["atto_url", "atto_iface", "vna_address", "vna_timeout_ms",
+                         "output_dir", "data_file"],
+}
+
+# Formda görünen adlar. Sayı kutularında birim kutunun içinde yazar; metin kutularında birim burada.
+LABELS = {
+    "sample_name": "Numune", "operator": "Operatör", "note": "Not",
+    "atto_url": "attoDRY adresi", "atto_iface": "attoDRY arayüzü", "vna_address": "VNA adresi",
+    "vna_timeout_ms": "VNA zaman aşımı", "output_dir": "Kayıt klasörü", "data_file": "Dosya adı",
+    "temperature_mode": "Sıcaklık modu", "target_temp_k": "Hedef sıcaklık", "temp_tol_k": "Sıcaklık toleransı",
+    "temp_stable_hits": "Kararlılık okuması", "temp_poll_s": "Okuma aralığı",
+    "temp_thermal_lag_s": "Termal bekleme", "temp_timeout_s": "Zaman aşımı",
+    "use_state_recall": "State dosyası yükle", "state_file": "State dosyası",
+    "center_ghz": "Merkez frekans", "span_ghz": "Span", "points": "Nokta sayısı", "ifbw_hz": "IF bant genişliği",
+    "rf_power_dbm": "RF güç", "rec_a_att_db": "Alıcı A zayıflatma", "rec_b_att_db": "Alıcı B zayıflatma",
+    "averaging_on": "Averaging", "averaging_count": "Averaging sayısı", "traces": "Trace'ler",
+    "field_tol_oe": "Alan toleransı", "field_stable_hits": "Kararlılık okuması", "field_poll_s": "Okuma aralığı",
+    "field_settle_s": "Oturma beklemesi", "field_timeout_s": "Zaman aşımı",
+    "axis_hard_limit_oe": "Eksen sınırları (Oe)", "total_field_limit_oe": "Toplam |B| sınırı (Oe)",
+    "magnet_temp_max_k": "Mıknatıs maks. sıcaklık (K)", "magnet_temp_max_rise_k": "Mıknatıs maks. artış (K)",
+    "axis_order": "Eksen sırası", "field_segments_oe": "Tarama parçaları (Oe)",
+    "adaptive_fine_step_oe": "Adaptive ince adım",
+    "b_start_oe": "|B| başlangıç", "b_stop_oe": "|B| bitiş", "b_step_oe": "|B| adım",
+    "theta_deg": "θ (theta)", "phi_deg": "φ (phi)", "return_field_to_zero": "Bitince alanı sıfırla",
+    "tp_b_oe": "|B| (sabit)", "theta_start_deg": "θ başlangıç", "theta_stop_deg": "θ bitiş",
+    "theta_step_deg": "θ adım", "phi_start_deg": "φ başlangıç", "phi_stop_deg": "φ bitiş", "phi_step_deg": "φ adım",
+    "power_start_dbm": "Güç başlangıç", "power_stop_dbm": "Güç bitiş", "power_step_db": "Güç adım",
+    "power_readback_tol_db": "Güç okuma toleransı", "power_settle_s": "Oturma beklemesi",
+    "max_source_power_dbm": "Maks. kaynak gücü",
+    "temperature_points_k": "Sıcaklık noktaları (K)", "return_to_start_temp": "Bitince geri dön",
+    "return_temp_k": "Dönüş sıcaklığı", "rf_off_before_return": "Dönmeden RF kapat",
+    "alarm_sample_max_k": "Sample maks. (K)", "alarm_magnet_max_k": "Mıknatıs maks. (K)",
+    "alarm_vti_max_k": "VTI maks. (K)", "alarm_stale_s": "Veri gelmezse alarm",
+    "alarm_abort": "Alarmda ABORT et", "alarm_sound": "Sesli alarm", "housekeeping_period_s": "Kayıt defteri aralığı",
+}
+
+# Açılır liste olarak gösterilen alanlar
+CHOICES = {"temperature_mode": ["SET_AND_WAIT", "CHECK_ONLY"]}
+
+
+def label(name):
+    return LABELS.get(name, name)
+
+
+# Form ipuçları (ⓘ üzerine fareyle gelince). HTML olarak gösterilir: küçüktür/büyüktür/ampersand kullanma.
+HELP = {
+    # Numune
+    "sample_name": "Numunenin adı, ör. YIG-3. Otomatik dosya adının başına eklenir (YIG-3_field_tarih.txt) "
+                   "ve _config.json'a yazılır.",
+    "operator": "Ölçümü kim yaptı. _config.json'a ve deney log'una yazılır.",
+    "note": "Serbest not (ör. 'yeni kablo, kalibrasyon 7 Ekim'). _config.json'a ve deney log'una yazılır.",
+    # Bağlantı / çıktı
+    "atto_url": "attoDRY2100 kontrolcüsünün WebApp adresi. Notebook'lardaki ATTO_URL.",
+    "atto_iface": "Sıcaklık komutlarının gönderildiği attoDRY arayüzü. Normalde 'sample'.",
+    "vna_address": "E8364B'nin VISA adresi. Notebook'lardaki VNA_ADDRESS.",
+    "vna_timeout_ms": "Tek bir VNA komutunun en uzun bekleme süresi. Uzun sweep'lerde (çok nokta, düşük IFBW, averaging) büyüt.",
+    "output_dir": "Ölçüm dosyalarının yazılacağı klasör. Yoksa oluşturulur.",
+    "data_file": "Veri dosyasının adı. BOŞ bırakırsan otomatik ad verilir (deney_tarih_saat.txt). "
+                 "Var olan bir dosyanın üzerine asla yazılmaz.",
+    # Sıcaklık
+    "temperature_mode": "Field / Vector / Theta-Phi deneylerinden önce: SET_AND_WAIT = Hedef sıcaklığa git ve "
+                        "stabil olmasını bekle; CHECK_ONLY = sıcaklığa dokunma, sadece hedefte olduğunu kontrol et.",
+    "target_temp_k": "Deney boyunca tutulacak sample sıcaklığı. Her ölçüm noktasında bu değere göre kontrol edilir.",
+    "temp_tol_k": "Sıcaklık bu kadar sapabilir. Ölçüm sırasında aşılırsa deney durur (güvenli kapanışla).",
+    "temp_stable_hits": "Sıcaklığın 'oturdu' sayılması için art arda kaç okumanın tolerans içinde olması gerektiği.",
+    "temp_poll_s": "Sıcaklık beklerken kaç saniyede bir okunacağı.",
+    "temp_thermal_lag_s": "Sıcaklık oturduktan sonra örneğin ısınması/soğuması için ek bekleme.",
+    "temp_timeout_s": "Sıcaklık bu sürede oturmazsa deney hata verip durur.",
+    # VNA
+    "use_state_recall": "Açıksa kurulumdan önce VNA'ya State dosyası yüklenir (kalibrasyon vb.).",
+    "state_file": "VNA'nın kendi diskindeki state dosyası (ör. D:\\recall_state3.cst).",
+    "center_ghz": "Frekans taramasının merkezi.",
+    "span_ghz": "Frekans taramasının genişliği. Tarama: merkez ± span/2.",
+    "points": "Bir sweep'teki frekans noktası sayısı. Çok nokta = daha yavaş sweep, daha büyük dosya.",
+    "ifbw_hz": "IF bant genişliği. Küçük = daha az gürültü ama daha yavaş sweep.",
+    "rf_power_dbm": "VNA kaynak gücü. Power sweep bunu kendi değerleriyle değiştirir.",
+    "rec_a_att_db": "A alıcısı zayıflatıcısı.",
+    "rec_b_att_db": "B alıcısı zayıflatıcısı.",
+    "averaging_on": "Açıksa her noktada 'Averaging sayısı' kadar sweep alınıp ortalanır.",
+    "averaging_count": "Averaging açıkken nokta başına sweep sayısı.",
+    "traces": "Ölçülecek S-parametresi x format kombinasyonları (en fazla 8). Seçim sırası VNA'daki trace sırasıdır: "
+              "ilk 4 pencere 1'e, sonraki 4 pencere 2'ye.",
+    # Mıknatıs
+    "field_tol_oe": "Alan bu kadar sapmayla 'hedefte' sayılır.",
+    "field_stable_hits": "Alanın oturdu sayılması için art arda kaç okumanın tolerans içinde olması gerektiği.",
+    "field_poll_s": "Alan beklerken kaç saniyede bir okunacağı.",
+    "field_settle_s": "Alan oturduktan sonra ölçümden önce ek bekleme.",
+    "field_timeout_s": "Alan bu sürede hedefe oturmazsa deney hata verip durur.",
+    "axis_hard_limit_oe": "Eksen başına mutlak alan sınırı, ör. {'X': 5000, 'Y': 5000, 'Z': 10000}. "
+                          "None = sınır yok. Bütün deneyler ve manuel kontrol bu sınırı aşan hedefi reddeder. "
+                          "GERÇEK CİHAZDA İLK İŞ BUNU DOLDUR.",
+    "total_field_limit_oe": "Vektör alanın toplam büyüklüğü |B| için üst sınır. None = sınır yok.",
+    "magnet_temp_max_k": "Mıknatıs sıcaklığı bunu aşarsa deney durur. None = kontrol yok.",
+    "magnet_temp_max_rise_k": "Mıknatıs sıcaklığı deney başına göre bu kadar artarsa deney durur. None = kontrol yok.",
+    # Field
+    "axis_order": "Hangi eksenlerin hangi sırayla taranacağı, ör. ['Z'] ya da ['Z', 'X']. "
+                  "Bir eksen taranırken diğer ikisi 0 Oe'de tutulur.",
+    "field_segments_oe": "Tablodaki her satır bir tarama parçası: eksen, başla, bitir (dahil), adım. "
+                         "Azalan parça için adımı negatif ver, ör. 100 → -100, adım -20. "
+                         "Eksenler tablodaki sırayla taranır; bir eksen taranırken diğer ikisi 0 Oe'de tutulur.",
+    "adaptive_fine_step_oe": "0 = kapalı. Açıksa: tablodaki (kaba) tarama bitince, rezonansın hızlı değiştiği ya da "
+                             "bulunamadığı iki komşu nokta arası bu adımla yeniden ölçülür (aynı dosyaya). "
+                             "Kaba adımdan küçük olmalı. Ör. kaba 100 Oe, ince 20 Oe.",
+    # Vector
+    "b_start_oe": "|B| taramasının başlangıcı. Yön theta/phi ile verilir.",
+    "b_stop_oe": "|B| taramasının sonu (dahil).",
+    "b_step_oe": "|B| adımı. Azalan tarama için negatif ver.",
+    "theta_deg": "Polar açı: +Z ekseninden ölçülür (0 = +Z, 90 = XY düzlemi).",
+    "phi_deg": "Azimut açısı: XY düzleminde +X ekseninden +Y'ye doğru ölçülür.",
+    "return_field_to_zero": "Açıksa deney bitince / durunca bütün eksenler 0 Oe'ye indirilir.",
+    # Theta-Phi
+    "tp_b_oe": "Theta-Phi taramasında sabit tutulan |B|.",
+    "theta_start_deg": "Theta taramasının başlangıcı (0–180). Theta dış döngüdür.",
+    "theta_stop_deg": "Theta taramasının sonu (dahil).",
+    "theta_step_deg": "Theta adımı. Theta sabit kalsın istiyorsan başla = bitir yap.",
+    "phi_start_deg": "Phi taramasının başlangıcı. Phi iç döngüdür (her theta için bütün phi'ler).",
+    "phi_stop_deg": "Phi taramasının sonu (dahil).",
+    "phi_step_deg": "Phi adımı. Phi sabit kalsın istiyorsan başla = bitir yap.",
+    # Power
+    "power_start_dbm": "Güç taramasının başlangıcı.",
+    "power_stop_dbm": "Güç taramasının sonu (dahil).",
+    "power_step_db": "Güç adımı. Azalan tarama için negatif ver.",
+    "power_readback_tol_db": "VNA'dan geri okunan güç istenenden bu kadar farklıysa deney durur.",
+    "power_settle_s": "Güç değiştikten sonra ölçümden önce bekleme.",
+    "max_source_power_dbm": "Yazılım güvenlik sınırı: bunun üstünde bir güç istenirse deney hiç başlamaz.",
+    # Temperature
+    "temperature_points_k": "Sırayla gidilecek sıcaklıklar. Virgülle: 1.65, 2, 3, 5 — ya da aralık "
+                            "başla:bitir:adım: 1.65:17:0.3 — ya da karışık: 1.65:3:0.5, 5, 10.",
+    "return_to_start_temp": "Açıksa tarama bitince sample Dönüş sıcaklığına geri götürülür.",
+    "return_temp_k": "Tarama bitince dönülecek sıcaklık.",
+    "rf_off_before_return": "Açıksa geri dönüşten önce RF kapatılır.",
+    # Alarmlar
+    "alarm_sample_max_k": "Sample sıcaklığı bunu aşarsa alarm. None = kontrol yok.",
+    "alarm_magnet_max_k": "Mıknatıs sıcaklığı bunu aşarsa alarm. None = kontrol yok.",
+    "alarm_vti_max_k": "VTI sıcaklığı bunu aşarsa alarm. None = kontrol yok.",
+    "alarm_stale_s": "attoDRY bu kadar saniye yeni durum göndermezse alarm (bağlantı/kontrolcü takıldı).",
+    "alarm_abort": "Açıksa herhangi bir alarmda çalışan deney ABORT edilir ve kuyruk durur.",
+    "alarm_sound": "Alarm sürdükçe sesli uyarı ('Alarm sesini sustur' ile susturulabilir).",
+    "housekeeping_period_s": "Kriyostat kayıt defterine (kriyostat_log/GÜN.csv) kaç saniyede bir satır yazılacağı.",
+}
+
+# LabVIEW tarzı sayısal kontroller: alan -> (birim, min, max, ondalık, adım).
+# Listede olmayan sayısal alanlar düz metin kutusu kalır.
+_OE = 90000.0      # ponytail: genel üst sınır; asıl güvenlik axis_hard_limit_oe / total_field_limit_oe
+UNITS = {
+    "target_temp_k": ("K", 1.3, 300, 4, 0.05), "return_temp_k": ("K", 1.3, 300, 4, 0.05),
+    "temp_tol_k": ("K", 0.0005, 5, 4, 0.005), "temp_stable_hits": ("", 1, 100, 0, 1),
+    "temp_poll_s": ("s", 0.1, 600, 1, 1), "temp_thermal_lag_s": ("s", 0, 36000, 0, 10),
+    "temp_timeout_s": ("s", 10, 200000, 0, 60),
+    "center_ghz": ("GHz", 0.01, 50, 6, 0.001), "span_ghz": ("GHz", 0, 50, 6, 0.01),
+    "points": ("", 1, 16001, 0, 100), "ifbw_hz": ("Hz", 1, 40000, 0, 10),
+    "rf_power_dbm": ("dBm", -90, 20, 2, 1), "rec_a_att_db": ("dB", 0, 35, 0, 5),
+    "rec_b_att_db": ("dB", 0, 35, 0, 5), "averaging_count": ("", 1, 1024, 0, 1),
+    "vna_timeout_ms": ("ms", 1000, 3600000, 0, 1000),
+    "field_tol_oe": ("Oe", 0.001, 1000, 3, 0.1), "field_stable_hits": ("", 1, 100, 0, 1),
+    "field_poll_s": ("s", 0.05, 60, 2, 0.5), "field_settle_s": ("s", 0, 3600, 1, 1),
+    "field_timeout_s": ("s", 1, 36000, 0, 10),
+    "adaptive_fine_step_oe": ("Oe", 0, _OE, 3, 1),
+    "b_start_oe": ("Oe", 0, _OE, 3, 10), "b_stop_oe": ("Oe", 0, _OE, 3, 10), "b_step_oe": ("Oe", -_OE, _OE, 3, 1),
+    "theta_deg": ("°", 0, 180, 3, 5), "phi_deg": ("°", -360, 360, 3, 5),
+    "tp_b_oe": ("Oe", 0, _OE, 3, 10),
+    "theta_start_deg": ("°", 0, 180, 3, 5), "theta_stop_deg": ("°", 0, 180, 3, 5),
+    "theta_step_deg": ("°", -180, 180, 3, 1),
+    "phi_start_deg": ("°", -360, 360, 3, 5), "phi_stop_deg": ("°", -360, 360, 3, 5),
+    "phi_step_deg": ("°", -360, 360, 3, 1),
+    "power_start_dbm": ("dBm", -90, 20, 2, 1), "power_stop_dbm": ("dBm", -90, 20, 2, 1),
+    "power_step_db": ("dB", -30, 30, 2, 0.5), "power_readback_tol_db": ("dB", 0, 5, 2, 0.05),
+    "power_settle_s": ("s", 0, 600, 1, 1), "max_source_power_dbm": ("dBm", -90, 20, 2, 1),
+    "alarm_stale_s": ("s", 5, 3600, 0, 5), "housekeeping_period_s": ("s", 1, 3600, 0, 5),
+}
+
+
+def check_types(cfg):
+    """Elle düzenlenmiş / bozuk json'a karşı (queue.json, hazır ayar, _config.json): her alanın tipi
+    varsayılanınkiyle uyuşmalı. bool sayı yerine geçemez ('false' metni True sayılmaz), sayılar sonlu olmalı.
+    object tipli alanlar (sınırlar) None ya da sayı olabilir. Hata: ValueError."""
+    import math
+    defaults = Config()
+    for f in fields(Config):
+        value, default = getattr(cfg, f.name), getattr(defaults, f.name)
+        if f.name == "axis_hard_limit_oe" and value is None:      # eski json'larda None = sınır yok
+            ok = True
+        elif f.type in (object, "object"):
+            ok = value is None or (isinstance(value, (int, float)) and not isinstance(value, bool))
+        elif isinstance(default, bool):
+            ok = isinstance(value, bool)
+        elif isinstance(default, (int, float)):
+            ok = isinstance(value, (int, float)) and not isinstance(value, bool) \
+                and (isinstance(value, int) or not isinstance(default, int))
+        else:
+            ok = isinstance(value, type(default))
+        if ok and isinstance(value, float) and not math.isfinite(value):
+            ok = False
+        if not ok:
+            expected = "sayı ya da boş" if f.type in (object, "object") else type(default).__name__
+            raise ValueError(f"'{label(f.name)}' ({f.name}) değeri geçersiz: {value!r} ({expected} bekleniyordu).")

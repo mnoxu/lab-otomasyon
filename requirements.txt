@@ -1,0 +1,6 @@
+numpy
+python-socketio[client]
+pyvisa
+pyvisa-py
+PySide6
+pyqtgraph
