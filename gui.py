@@ -12,11 +12,22 @@ import time
 import threading
 import traceback
 
+import faulthandler
+
 if sys.stderr is None:
     # pythonw (çift tıklama): konsol yok; açılış dahil bütün hatalar bu dosyaya düşsün
     sys.stderr = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui_error.log"),
                       "a", encoding="utf-8", buffering=1)
     sys.stderr.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} GUI start\n")
+STARTUP_LOG = sys.stderr      # açılış adımları buraya (pythonw: gui_error.log, konsol: ekran)
+
+
+def startup(text):
+    try:
+        STARTUP_LOG.write(f"[açılış {time.strftime('%H:%M:%S')}] {text}\n")
+        STARTUP_LOG.flush()
+    except Exception:
+        pass
 
 try:
     from PySide6 import QtCore, QtGui, QtWidgets
@@ -2665,6 +2676,12 @@ def main():
         sys.__stdout__.reconfigure(errors="replace")   # Windows konsolu ✅ basamıyor
         sys.__stderr__.reconfigure(errors="replace")
     QtCore.QLocale.setDefault(QtCore.QLocale.c())     # Türkçe Windows'ta da '.' ondalık (giriş pencereleri dahil)
+    # Açılış takılırsa (pencere hiç gelmezse) 40 s sonra bütün thread'lerin nerede beklediği log'a dökülür
+    try:
+        faulthandler.dump_traceback_later(40, exit=False, file=STARTUP_LOG)
+    except Exception:          # gerçek dosyası olmayan stderr (bazı IDE'ler)
+        pass
+    startup(f"python {sys.version.split()[0]} | {sys.executable} | Qt {QtCore.qVersion()}")
     app = QtWidgets.QApplication(sys.argv)
     app.setStyleSheet(STYLE)
     # İki kez çift tıklanırsa iki GUI aynı mıknatısa/VNA'ya komut göndermesin.
@@ -2682,10 +2699,35 @@ def main():
                                       "Az önce çift tıkladıysan ilk kopya hâlâ açılıyordur: birkaç saniye bekle, "
                                       "tekrar tıklama. İlk açılış (özellikle yeni kurulumdan sonra) 10–20 saniye "
                                       "sürebilir." + owner)
+        startup(f"zaten açık (kilit sahibi süreç {lock.getLockInfo()[0]}), çıkılıyor")
+        faulthandler.cancel_dump_traceback_later()
         return
+    startup(f"kilit alındı (süreç {os.getpid()}), ana pencere kuruluyor")
     window = MainWindow()
+    startup("ana pencere kuruldu, gösteriliyor")
     window.show()
+    show_on_screen(app, window)
+    QtCore.QTimer.singleShot(0, faulthandler.cancel_dump_traceback_later)    # olay döngüsü başladı: açılış bitti
     sys.exit(app.exec())
+
+
+def show_on_screen(app, window):
+    """Pencere hiçbir ekranda değilse (ör. eskiden ikinci monitördeydi) ana ekranın ortasına al;
+    ekrandan büyükse tam ekran aç; öne getir. Sonucu açılış log'una yaz."""
+    screens = [screen.availableGeometry() for screen in app.screens()]
+    primary = app.primaryScreen().availableGeometry()
+    frame = window.frameGeometry()
+    if window.width() > primary.width() or window.height() > primary.height():
+        window.showMaximized()
+    elif not any(area.intersects(frame) for area in screens):
+        frame.moveCenter(primary.center())
+        window.move(frame.topLeft())
+    window.raise_()
+    window.activateWindow()
+    g = window.frameGeometry()
+    startup(f"pencere gösterildi: {g.x()},{g.y()} {g.width()}x{g.height()} görünür={window.isVisible()} "
+            f"büyütülmüş={window.isMaximized()} | ekranlar: "
+            + ", ".join(f"{a.x()},{a.y()} {a.width()}x{a.height()}" for a in screens))
 
 
 if __name__ == "__main__":
