@@ -24,3 +24,6 @@ _arsiv/
 *.rar
 *.zip
 *.7z
+
+# Ekran görüntüleri (WhatsApp vb.)
+*.jfif

@@ -2671,9 +2671,17 @@ def main():
     lock = QtCore.QLockFile(os.path.join(HERE, "gui.lock"))
     lock.setStaleLockTime(0)       # sadece PID'e bak (çökmüş kopyanın kilidi otomatik kalkar), yaşa bakma
     if not lock.tryLock(200):
+        try:
+            pid = lock.getLockInfo()[0]          # (pid, bilgisayar, program)
+            owner = f"\n\nAçık kopya: süreç no {pid} (Görev Yöneticisi → Ayrıntılar → pythonw.exe / python.exe)."
+        except Exception:
+            owner = ""
         QtWidgets.QMessageBox.warning(None, "Zaten açık",
                                       "Lab Otomasyon programı zaten açık (görev çubuğuna bak).\n"
-                                      "Aynı cihazları iki program birden kontrol edemez.")
+                                      "Aynı cihazları iki program birden kontrol edemez.\n\n"
+                                      "Az önce çift tıkladıysan ilk kopya hâlâ açılıyordur: birkaç saniye bekle, "
+                                      "tekrar tıklama. İlk açılış (özellikle yeni kurulumdan sonra) 10–20 saniye "
+                                      "sürebilir." + owner)
         return
     window = MainWindow()
     window.show()

@@ -302,7 +302,7 @@ Her START'ta ayarlar `last_config.json`'a da yazılır; GUI açılışta bunlar�
 | Alan oturmuyor (timeout) | **Alan toleransı** çok küçük ya da **Zaman aşımı** kısa olabilir. attoDRY ekranını kontrol et. |
 | RF ışığı kırmızı | RF durumu okunamadı. VNA ön panelini kontrol et; gerekirse **Bağlantıyı kes** → **Bağlan**. |
 | Ayar kutusu değeri kendi değişti | Değer izin verilen aralık dışındaydı, sınıra çekildi; log'da UYARI yazar. |
-| "Zaten açık" penceresi | Program zaten açık (görev çubuğuna bak). Aynı anda tek kopya çalışır. |
+| "Zaten açık" penceresi | Program zaten açık (görev çubuğuna bak). Aynı anda tek kopya çalışır. Çoğunlukla: ilk açılış 10–20 sn sürer, açılmadı sanıp tekrar çift tıklanmıştır — bekle, ilk kopya açılır. Hiç pencere görünmüyorsa mesajdaki süreç numarasını Görev Yöneticisi'nde (Ayrıntılar) bulup sonlandır. |
 | "VNA ayarı deney sırasında değişmiş" | Biri VNA ön panelinden (ya da notebook'tan) ayar değiştirdi. Ölçüm kaydedilmedi; o ana kadarki veri dosyada. |
 | "VNA RF OUTPUT kapalı" | RF deney sırasında kapatılmış. Kim kapattı, kontrol et; deneyi yeniden başlat. |
 | "alanı …, hedef … attoDRY'den biri alanı mı değiştirdi?" | Ölçülen alan hedeften çok uzak. attoDRY WebApp'inden müdahale ya da mıknatıs sorunu. |
