@@ -122,8 +122,11 @@ def summary(label, cfg):
     elif kind == "power":
         detail = f"{cfg.power_start_dbm:g}→{cfg.power_stop_dbm:g}/{cfg.power_step_db:g} dBm @ {cfg.target_temp_k:g} K"
     else:
-        pts = cfg.temperature_points_k
-        detail = f"{len(pts)} nokta {pts[0]:g}→{pts[-1]:g} K" if pts else "nokta yok"
+        if cfg.temperature_points_k:          # eski kayıttan gelen düzensiz liste
+            pts = cfg.temperature_points_k
+            detail = f"{len(pts)} nokta (liste) {pts[0]:g}→{pts[-1]:g} K"
+        else:
+            detail = f"{cfg.temp_start_k:g}→{cfg.temp_stop_k:g}/{cfg.temp_step_k:g} K"
     if kind in ("field", "vector", "theta_phi"):
         detail += f" @ {cfg.target_temp_k:g} K ({cfg.temperature_mode})"
     return (f"{label}: {detail} | VNA {cfg.center_ghz:g} GHz, {cfg.points} pt, {cfg.rf_power_dbm:g} dBm"
@@ -1384,6 +1387,10 @@ class MainWindow(QtWidgets.QMainWindow):
     def set_config(self, cfg):
         for name in self.inputs:
             self.set_field(name, getattr(cfg, name), cfg.axis_order)
+        if cfg.temperature_points_k:
+            print("UYARI: bu ayarda eski, eşit aralıklı olmayan bir sıcaklık listesi var "
+                  f"({sweeps.format_values(cfg.temperature_points_k)}). Form sadece başlangıç/bitiş/adım "
+                  "gösterebilir; buradan başlatırsan formdaki aralık kullanılır.")
 
     def read_field(self, name):
         """Formdaki değer (ilk kopya); hatalıysa ValueError."""
@@ -1828,12 +1835,15 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, "Disk", problem)
             return
         kind = sweeps.KINDS[item["label"]]
+        pending = sum(i["status"] == "bekliyor" for i in self.queue)
+        queue_note = (f"\n\nℹ Kuyrukta bekleyen {pending} iş var. START sadece bu formdaki deneyi çalıştırır; "
+                      "kuyruk için: Kuyruk sekmesi → ARM → ▶ KUYRUĞU BAŞLAT." if pending else "")
         answer = QtWidgets.QMessageBox.question(
             self, "Deneyi başlat",
             f"{summary(item['label'], cfg)}\n\n{sweeps.count_points(cfg, kind)} nokta, en az ≈ "
             f"{sweeps.format_duration(sweeps.estimate_s(cfg, kind))}\nTraces: {', '.join(cfg.traces)}\n"
             f"VNA: {cfg.center_ghz} GHz ± {cfg.span_ghz / 2} GHz, {cfg.points} nokta, {cfg.ifbw_hz} Hz IFBW"
-            f"{self.limit_warning([item])}\n\nBaşlatılsın mı?")
+            f"{self.limit_warning([item])}{queue_note}\n\nBaşlatılsın mı?")
         if answer != QtWidgets.QMessageBox.Yes:
             return
         cfg.save(LAST_CONFIG)
@@ -2353,6 +2363,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if manual and ok:
             print(f">>> {message}")    # başarılı manuel komut için pencere açma
             return
+        pending = sum(i["status"] == "bekliyor" for i in self.queue)
+        if pending and not manual:
+            message += (f"\n\nℹ Kuyrukta hâlâ bekleyen {pending} iş var (kendiliğinden başlamaz). "
+                        "Başlatmak için: Kuyruk sekmesi → ARM → ▶ KUYRUĞU BAŞLAT.")
+        # Bilgi penceresi: işler zaten bitti, Tamam'a basmak hiçbir şeyi bekletmez
         (QtWidgets.QMessageBox.information if ok else QtWidgets.QMessageBox.warning)(
             self, "Manuel" if manual else "Deney", message)
 

@@ -1,0 +1,103 @@
+{
+  "atto_url": "http://192.168.1.1",
+  "atto_iface": "sample",
+  "vna_address": "TCPIP0::10.1.13.62::hpib7,16::INSTR",
+  "vna_timeout_ms": 120000,
+  "temperature_mode": "SET_AND_WAIT",
+  "target_temp_k": 1.65,
+  "temp_tol_k": 0.025,
+  "temp_stable_hits": 3,
+  "temp_poll_s": 5.0,
+  "temp_thermal_lag_s": 30.0,
+  "temp_timeout_s": 7200.0,
+  "use_state_recall": true,
+  "state_file": "D:\\recall_state3.cst",
+  "center_ghz": 12.8175,
+  "span_ghz": 1.0,
+  "points": 8000,
+  "ifbw_hz": 200.0,
+  "rf_power_dbm": -27.0,
+  "rec_a_att_db": 0.0,
+  "rec_b_att_db": 0.0,
+  "averaging_on": false,
+  "averaging_count": 4,
+  "traces": [
+    "CH1_S22_MLOG",
+    "CH1_S22_PHAS",
+    "CH1_S22_MLIN",
+    "CH1_S22_GDEL"
+  ],
+  "field_tol_oe": 1.0,
+  "field_stable_hits": 3,
+  "field_poll_s": 1.0,
+  "field_settle_s": 2.0,
+  "field_timeout_s": 300.0,
+  "axis_hard_limit_oe": {
+    "X": null,
+    "Y": null,
+    "Z": null
+  },
+  "total_field_limit_oe": null,
+  "magnet_temp_max_k": null,
+  "magnet_temp_max_rise_k": null,
+  "axis_order": [
+    "Z",
+    "X"
+  ],
+  "field_segments_oe": {
+    "X": [
+      [
+        0,
+        60,
+        10
+      ]
+    ],
+    "Y": [],
+    "Z": [
+      [
+        0,
+        30,
+        10
+      ]
+    ]
+  },
+  "adaptive_fine_step_oe": 0.0,
+  "b_start_oe": 0.0,
+  "b_stop_oe": 30.0,
+  "b_step_oe": 10.0,
+  "theta_deg": 45.0,
+  "phi_deg": 30.0,
+  "return_field_to_zero": true,
+  "tp_b_oe": 30.0,
+  "theta_start_deg": 0.0,
+  "theta_stop_deg": 90.0,
+  "theta_step_deg": 10.0,
+  "phi_start_deg": 0.0,
+  "phi_stop_deg": 90.0,
+  "phi_step_deg": 10.0,
+  "power_start_dbm": -27.0,
+  "power_stop_dbm": 0.0,
+  "power_step_db": 1.0,
+  "power_readback_tol_db": 0.1,
+  "power_settle_s": 1.0,
+  "max_source_power_dbm": 0.0,
+  "temperature_points_k": [
+    1.61
+  ],
+  "return_to_start_temp": true,
+  "return_temp_k": 1.8,
+  "rf_off_before_return": true,
+  "alarm_sample_max_k": null,
+  "alarm_magnet_max_k": null,
+  "alarm_vti_max_k": null,
+  "alarm_stale_s": 30.0,
+  "alarm_abort": false,
+  "alarm_sound": true,
+  "housekeeping_period_s": 10.0,
+  "output_dir": "C:\\Users\\mrbbn\\Documents\\olcumler",
+  "data_file": "",
+  "series": "",
+  "series_index": 0,
+  "series_params": [],
+  "_kind": "Field"
+}

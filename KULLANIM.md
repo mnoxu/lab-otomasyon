@@ -98,7 +98,7 @@ attoDRY `192.168.1.1`, VNA `10.1.13.62`. Adresler değişirse kodu değil, GUI'd
 | **Vector \|B\|** | Sabit yönde \|B\| büyüklüğü | `b_start/stop/step_oe`, **θ (theta)** (+Z'den), **φ (phi)** (+X'ten +Y'ye) |
 | **Theta-Phi** | Sabit \|B\|'de açılar; θ dış, φ iç döngü | **|B| (sabit)**, `theta_*`, `phi_*`. Bir açıyı sabit tutmak için başla = bitir |
 | **Power** | Sabit sıcaklıkta VNA gücü | `power_start/stop/step`, **Maks. kaynak gücü** (güvenlik sınırı) |
-| **Temperature** | Sıcaklık listesi | **Sıcaklık noktaları (K)**: `1.65, 2, 3` ya da aralık `1.65:17:0.3` ya da karışık `1.65:3:0.5, 5, 10`. **Bitince geri dön** |
+| **Temperature** | Sıcaklık aralığı | **Sıcaklık başlangıç / bitiş (dahil) / adım** (Power gibi). Soğutarak taramak için adımı negatif ver (10 → 2 K, adım -0.5); tek sıcaklık için başlangıç = bitiş. **Bitince geri dön**. Eski kayıtlardaki eşit aralıklı listeler otomatik çevrilir; düzensiz eski listeler kuyrukta aynen çalışır. |
 
 Field / Vector / Theta-Phi için **Sıcaklık modu**:
 **SET_AND_WAIT** = önce **Hedef sıcaklık**'ya gidip oturmasını bekler; **CHECK_ONLY** = sıcaklığa dokunmaz, sadece kontrol eder.
@@ -148,6 +148,9 @@ adım 100 Oe, ince adım 20 Oe):
 1. **Deney** sekmesinde deneyi ve ayarları hazırla → **+ Kuyruğa ekle**. Tekrarla.
 2. Satırlar: ⏳ bekliyor, ▶ çalışıyor, ✅ bitti, ❌ hata, ■ abort.
 3. **ARM** → **▶ KUYRUĞU BAŞLAT**. İşler yukarıdan aşağı sırayla çalışır.
+   ⚠ Deney sekmesindeki **▶ START** kuyruğu çalıştırmaz, sadece formdaki tek deneyi çalıştırır.
+   Bitişte çıkan "Bitti ✅ … .txt" penceresi sadece bilgidir; işler o anda zaten bitmiştir, Tamam'a basmak
+   hiçbir şeyi bekletmez. Kuyrukta ⏳ iş kaldıysa pencere bunu da yazar.
 4. **Bir iş hata verir ya da ABORT edilirse kuyruk durur**, sonrakilere geçmez.
    Sorunu düzeltip **Diğer ▾ → Hatalıları tekrar beklemeye al** → tekrar başlat.
 
@@ -326,8 +329,8 @@ Her START'ta ayarlar `last_config.json`'a da yazılır; GUI açılışta bunlar�
   değerin tipi yanlışsa (ör. `"points": 2.5`, `"averaging_on": "false"`, `NaN`) iş başlamadan reddedilir ve
   hangi ayar olduğu yazılır. `"false"` metni yanlışlıkla "açık" sayılmaz.
 - **Manuel alan ve sıcaklık** komutları onay sorar (yanlış yazılan 50000 Oe ya da 165 K'ye karşı).
-- **Ondalık ayırıcı:** sayı kutularında nokta kullan (`12.8175`). Listelerde (Sıcaklık noktaları) virgül
-  AYIRICIDIR: `2,5` iki nokta demektir (2 ve 5), 2.5 değil — ön izlemedeki nokta sayısına bak.
+- **Ondalık ayırıcı:** sayı kutularında nokta kullan (`12.8175`). **Seri üret**'teki değer listelerinde virgül
+  AYIRICIDIR: `2,5` iki değer demektir (2 ve 5), 2.5 değil — önizlemedeki iş sayısına bak.
 - **Eski ölçüm dosyalarının üzerine hiçbir zaman yazılmaz** (veri, `_config.json`, `_log.txt`).
 - Deney sürerken **Windows uyku moduna geçmez** (ekran kapanabilir). Dizüstünde kapağı kapatma; gece
   kuyruğundan önce Windows Update'in yeniden başlatmasını ertele.

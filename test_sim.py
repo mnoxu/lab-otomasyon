@@ -49,8 +49,20 @@ def test_helpers():
     assert np.allclose(pv("1:2:0.5, 5"), [1, 1.5, 2, 5])
     assert np.allclose(pv("1:2:0.5, 2:3:0.5"), [1, 1.5, 2, 2.5, 3])      # sınırdaki tekrar atılır
     assert pv("2:10:4", as_int=True) == [2, 6, 10]
-    default = Config().temperature_points_k
+    default = [round(1.65 + 0.3 * i, 2) for i in range(52)]          # eski varsayılan liste
     assert fv(default) == "1.65:16.95:0.3" and np.allclose(pv(fv(default)), default), fv(default)
+    # Sıcaklık: başlangıç/bitiş/adım; eski kayıtlardaki eşit aralıklı liste aralığa çevrilir, düzensiz liste kalır
+    tp = sweeps.temperature_points
+    assert np.allclose(tp(Config()), default)                          # yeni varsayılan = eski 52 nokta
+    old = Config.from_dict({"temperature_points_k": default})
+    assert (old.temp_start_k, old.temp_stop_k, old.temp_step_k, old.temperature_points_k) == (1.65, 16.95, 0.3, [])
+    odd = Config.from_dict({"temperature_points_k": [1.65, 5, 10]})
+    assert odd.temperature_points_k == [1.65, 5, 10] and tp(odd) == [1.65, 5, 10]
+    one = Config.from_dict({"temperature_points_k": [4.2]})
+    assert tp(one) == [4.2] and one.temperature_points_k == []
+    assert np.allclose(tp(Config(temp_start_k=10, temp_stop_k=8, temp_step_k=-0.5)), [10, 9.5, 9, 8.5, 8])
+    assert sweeps.preflight(Config(temp_start_k=2, temp_stop_k=3, temp_step_k=0.5), "temperature") == 3
+    raises(sweeps.preflight, Config(temp_start_k=2, temp_stop_k=3, temp_step_k=-0.5), "temperature")
     assert fv([1.65, 2, 5]) == "1.65, 2, 5"
     for bad in ("1:2", "a, b", "1:2:-1"):
         try:

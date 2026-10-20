@@ -592,9 +592,9 @@ class Experiment:
 
     def temperature(self, path):
         c = self.cfg
-        points = [float(v) for v in c.temperature_points_k]
+        points = temperature_points(c)
         if not points or not all(np.isfinite(points)):
-            raise ValueError("temperature_points_k must be a non-empty list of finite numbers.")
+            raise ValueError("Sıcaklık noktası yok ya da geçersiz.")
         table = Table(path, [("TargetTemp_K", 14, ".6f"), ("SampleTemp_K", 14, ".6f"), ("VTI_Temp_K", 14, ".6f"),
                              ("MagnetTemp_K", 14, ".6f"), ("Freq_GHz", 14, ".9f")], c.traces)
         self.setup_vna()
@@ -688,10 +688,17 @@ def preflight(cfg, kind):
         if top > c.max_source_power_dbm + 1e-12:
             raise ValueError(f"Güç {top:g} dBm > Maks. kaynak gücü {c.max_source_power_dbm:g} dBm.")
     else:
-        points = [float(v) for v in c.temperature_points_k]
+        points = temperature_points(c)
         if not all(np.isfinite(points)) or min(points) < 1.3 or max(points) > 300:
             raise ValueError("Sıcaklık noktaları 1.3–300 K aralığında olmalı.")
     return n
+
+
+def temperature_points(cfg):
+    """Temperature deneyinin noktaları: eski düzensiz liste varsa o, yoksa başlangıç/bitiş/adım aralığı."""
+    if cfg.temperature_points_k:
+        return [float(v) for v in cfg.temperature_points_k]
+    return build_points([(cfg.temp_start_k, cfg.temp_stop_k, cfg.temp_step_k)])
 
 
 def safe_name(text):
@@ -752,7 +759,7 @@ def count_points(cfg, kind):
                 * len(build_points([(c.phi_start_deg, c.phi_stop_deg, c.phi_step_deg)])))
     if kind == "power":
         return len(build_points([(c.power_start_dbm, c.power_stop_dbm, c.power_step_db)]))
-    return len(c.temperature_points_k)
+    return len(temperature_points(c))
 
 
 POINT_OVERHEAD_S = 3.0   # ponytail: kaba sabit (VISA aktarımı, durum okuma); gerçek ölçüm sürelerine göre ayarla

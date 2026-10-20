@@ -85,7 +85,10 @@ class Config:
     max_source_power_dbm: float = 0.0
 
     # --- Temperature sweep ---
-    temperature_points_k: list = field(default_factory=lambda: [round(1.65 + 0.3 * i, 2) for i in range(52)])
+    temp_start_k: float = 1.65
+    temp_stop_k: float = 16.95           # dahil
+    temp_step_k: float = 0.3             # soğutarak tarama için negatif
+    temperature_points_k: list = field(default_factory=list)   # boş = yukarıdaki aralık; dolu = eski düzensiz liste
     return_to_start_temp: bool = True
     return_temp_k: float = 1.65
     rf_off_before_return: bool = True
@@ -120,7 +123,18 @@ class Config:
     @classmethod
     def from_dict(cls, data):
         known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in data.items() if k in known})
+        cfg = cls(**{k: v for k, v in data.items() if k in known})
+        # Eski kayıtlar (queue.json, hazır ayar, plan): eşit aralıklı sıcaklık listesi -> başlangıç/bitiş/adım.
+        # Düzensiz liste olduğu gibi kalır ve aynen çalışır (formda gösterilemez).
+        points = cfg.temperature_points_k
+        if isinstance(points, list) and points and all(isinstance(v, (int, float)) for v in points):
+            steps = [b - a for a, b in zip(points, points[1:])]
+            if not steps or (steps[0] != 0 and all(abs(d - steps[0]) < 1e-6 for d in steps)):
+                cfg.temp_start_k, cfg.temp_stop_k = float(points[0]), float(points[-1])
+                if steps:
+                    cfg.temp_step_k = round(float(steps[0]), 9)
+                cfg.temperature_points_k = []
+        return cfg
 
 
 # Sekmelerin üstünde, her zaman görünen alanlar
@@ -136,7 +150,7 @@ GROUPS = {
                   "return_field_to_zero", "temperature_mode", "target_temp_k"],
     "Power": ["power_start_dbm", "power_stop_dbm", "power_step_db", "power_readback_tol_db",
               "power_settle_s", "max_source_power_dbm", "target_temp_k"],
-    "Temperature": ["temperature_points_k", "return_to_start_temp", "return_temp_k",
+    "Temperature": ["temp_start_k", "temp_stop_k", "temp_step_k", "return_to_start_temp", "return_temp_k",
                     "rf_off_before_return"],
     "VNA": ["center_ghz", "span_ghz", "points", "ifbw_hz", "rf_power_dbm", "rec_a_att_db",
             "rec_b_att_db", "averaging_on", "averaging_count", "traces",
@@ -177,6 +191,7 @@ LABELS = {
     "power_start_dbm": "Güç başlangıç", "power_stop_dbm": "Güç bitiş", "power_step_db": "Güç adım",
     "power_readback_tol_db": "Güç okuma toleransı", "power_settle_s": "Oturma beklemesi",
     "max_source_power_dbm": "Maks. kaynak gücü",
+    "temp_start_k": "Sıcaklık başlangıç", "temp_stop_k": "Sıcaklık bitiş", "temp_step_k": "Sıcaklık adım",
     "temperature_points_k": "Sıcaklık noktaları (K)", "return_to_start_temp": "Bitince geri dön",
     "return_temp_k": "Dönüş sıcaklığı", "rf_off_before_return": "Dönmeden RF kapat",
     "alarm_sample_max_k": "Sample maks. (K)", "alarm_magnet_max_k": "Mıknatıs maks. (K)",
@@ -274,6 +289,10 @@ HELP = {
     "power_settle_s": "Güç değiştikten sonra ölçümden önce bekleme.",
     "max_source_power_dbm": "Yazılım güvenlik sınırı: bunun üstünde bir güç istenirse deney hiç başlamaz.",
     # Temperature
+    "temp_start_k": "Taramanın ilk sıcaklığı.",
+    "temp_stop_k": "Taramanın son sıcaklığı (dahil).",
+    "temp_step_k": "Sıcaklık adımı. Soğutarak (yüksekten alçağa) taramak için negatif ver, ör. 10 → 2 K, adım -0.5. "
+                   "Tek sıcaklık için başlangıç = bitiş.",
     "temperature_points_k": "Sırayla gidilecek sıcaklıklar. Virgülle: 1.65, 2, 3, 5 — ya da aralık "
                             "başla:bitir:adım: 1.65:17:0.3 — ya da karışık: 1.65:3:0.5, 5, 10.",
     "return_to_start_temp": "Açıksa tarama bitince sample Dönüş sıcaklığına geri götürülür.",
@@ -313,6 +332,8 @@ UNITS = {
     "theta_step_deg": ("°", -180, 180, 3, 1),
     "phi_start_deg": ("°", -360, 360, 3, 5), "phi_stop_deg": ("°", -360, 360, 3, 5),
     "phi_step_deg": ("°", -360, 360, 3, 1),
+    "temp_start_k": ("K", 1.3, 300, 4, 0.05), "temp_stop_k": ("K", 1.3, 300, 4, 0.05),
+    "temp_step_k": ("K", -300, 300, 4, 0.05),
     "power_start_dbm": ("dBm", -90, 20, 2, 1), "power_stop_dbm": ("dBm", -90, 20, 2, 1),
     "power_step_db": ("dB", -30, 30, 2, 0.5), "power_readback_tol_db": ("dB", 0, 5, 2, 0.05),
     "power_settle_s": ("s", 0, 600, 1, 1), "max_source_power_dbm": ("dBm", -90, 20, 2, 1),
