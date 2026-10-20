@@ -313,6 +313,30 @@ Her START'ta ayarlar `last_config.json`'a da yazılır; GUI açılışta bunlar�
 | Deney sekmesindeki ön izlemede kırmızı ⚠ | Ayarlarda başlamayı engelleyen bir hata var (sınır, güç, nokta sayısı…); yazan şeyi düzelt. |
 | `queue.json okunamadı` | Kuyruk dosyası bozulmuş; eskisi `queue.json.bozuk_…` olarak saklandı, kuyruk boş açıldı. |
 
+### VNA'yı başkalarıyla paylaşmak (LabVIEW vb.)
+
+Aynı VNA'yı başka gruplar LabVIEW ile kullanıyor. Bu program deney başlatırken VNA'yı baştan kurar
+(trace'leri siler, frekans/gücü değiştirir) — o anda başkası ölçüm alıyorsa işi bozulur. Bunu önlemek için:
+
+- **Başlamadan bakar:** START, KUYRUĞU BAŞLAT ve manuel RF AÇ'tan önce VNA'yı hiçbir ayarı değiştirmeden okur.
+  Sürekli tarama açıksa, RF açıksa, başka programın trace'leri varsa ya da ekranda başkasının notu varsa
+  **"VNA kullanımda olabilir"** diye sorar (varsayılan: Hayır). Önce kullanan kişiye sor.
+- **Ekrana not yazar:** deney / kuyruk boyunca VNA'nın ekran başlığında `KULLANIMDA mert@LABPC Field 20.10 14:05`
+  yazar (Operatör adı, yoksa Windows kullanıcısı @ bilgisayar). VNA başına gelen de görür; başka bir bilgisayardaki
+  bu program da okur ve uyarır. İş bitince ya da Bağlantıyı kes'te not kalkar. Program çökerse not kalabilir;
+  üstündeki tarih/saat eski olduğunu gösterir.
+- **Deney boyunca kilitler** (Ayarlar → Bağlantı / Çıktı → **VNA'yı deney boyunca kilitle**, varsayılan açık):
+  VISA kilidiyle LabVIEW'in komutları reddedilir, ölçümün bozulmaz. Ağ geçidi kilidi desteklemiyorsa log'a yazar,
+  kilitsiz devam eder. Kilit başkasındaysa deney başlamaz.
+- **Kuyrukta işler arasında** tekrar bakar: o arada biri VNA'yı aldıysa onun trace'leri silinmesin diye kuyruk durur.
+- **Deney ortasında** biri ayarları değiştirirse (her ölçümde kontrol edilir) deney güvenli şekilde durur;
+  mesajda ekrandaki not ya da "LabVIEW / ön panel olabilir" yazar, Telegram'a da gider.
+- **Bağlıyken ama boştayken** 20 saniyede bir bakar: VNA başka biri tarafından değiştirildiyse ekranda bildirim
+  çıkar ve Telegram'a mesaj gider ("VNA'yı başka biri kullanmaya başladı").
+- **Bağlantıyı kes** ön paneli de serbest bırakır (Remote kilidi kalkar), VNA başındaki kişi düğmeleri kullanabilir.
+
+LabVIEW tarafı bu notu okumaz; onlara VNA ekranındaki **KULLANIMDA** satırına bakmalarını söyle.
+
 ## 13. Güvenlik kuralları — özet
 
 - Gerçek cihazda ilk iş **eksen sınırlarını** gir (**Eksen sınırları (Oe)**).

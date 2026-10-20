@@ -1,6 +1,7 @@
 # Agilent E8364B sürücüsü (notebook CELL 5 + trigger_and_read_vna).
 
 import threading
+import time
 
 import numpy as np
 
@@ -41,6 +42,53 @@ def validate_traces(traces):
             raise ValueError(f"Unknown trace: {name}")
 
 
+# ------------------------------------------------------------------
+# Paylaşım: VNA'yı başka biri (LabVIEW, notebook, başka bir bilgisayardaki bu program) kullanıyor mu?
+# Kullanan, VNA ekranının başlık satırına not yazar: "KULLANIMDA mert@LABPC Field 20.10 14:05".
+# Not VNA'nın ön panelinde de görünür; bu program bağlanmadan / deney başlatmadan önce okur.
+# ------------------------------------------------------------------
+
+NOTE_PREFIX = "KULLANIMDA"
+NOTE_MAX = 50               # ponytail: başlık satırı uzunluğu; ekranda kesilirse kısalt
+
+
+def ascii_text(text):
+    """VNA ekranı Türkçe harf göstermeyebilir: ş->s, ı->i ... ; tırnaklar SCPI dizesini bozmasın."""
+    table = str.maketrans("çğıöşüÇĞİÖŞÜ\"'", "cgiosuCGIOSU  ")
+    return text.translate(table).encode("ascii", "replace").decode()
+
+
+def note_text(owner, what):
+    return ascii_text(f"{NOTE_PREFIX} {owner} {what} {time.strftime('%d.%m %H:%M')}")[:NOTE_MAX]
+
+
+def busy_reasons(snap, owner):
+    """Salt okunur VNA durumundan 'başkası kullanıyor olabilir' gerekçeleri. Boş liste = serbest görünüyor.
+    Ekrandaki not bizimse sadece 'RF açık' sayılmaz (bizim işimiz açmış olabilir); sürekli tarama ve yabancı
+    trace'ler yine sayılır: LabVIEW not yazmaz, bizim not dururken de cihazı alabilir."""
+    note = snap.get("note", "")
+    ours = note.startswith(NOTE_PREFIX) and f" {ascii_text(owner)} " in f"{note} "
+    reasons = []
+    if note.startswith(NOTE_PREFIX) and not ours:
+        reasons.append(f"VNA ekranındaki not: \"{note}\"")
+    if snap.get("cont"):
+        reasons.append("sürekli tarama açık (biri şu an ölçüm alıyor olabilir)")
+    if snap.get("rf") and not ours:
+        reasons.append("RF çıkışı açık")
+    foreign = [t for t in snap.get("catalog", []) if t not in TRACE_DEFINITIONS]
+    if foreign:
+        reasons.append("başka bir programın trace'leri: " + ", ".join(foreign[:6]) + (" …" if len(foreign) > 6 else ""))
+    return reasons
+
+
+def snapshot_changes(before, after):
+    """İki salt okunur durum arasındaki farklar (boşta izlerken 'biri VNA'yı aldı' bildirimi için)."""
+    names = {"catalog": "trace'ler", "cont": "sürekli tarama", "rf": "RF", "note": "ekran notu",
+             "center_hz": "merkez frekans", "span_hz": "span", "points": "nokta sayısı", "power_dbm": "güç"}
+    return [f"{label}: {before.get(key)} → {after.get(key)}" for key, label in names.items()
+            if before.get(key) != after.get(key)]
+
+
 class Vna:
 
     def __init__(self, address, timeout_ms=120000, resource=None):
@@ -55,6 +103,7 @@ class Vna:
         self.actual = None
         self.traces = []
         self.power_dbm = None
+        self.note = ""          # bu programın ekrana yazdığı son not (setup sonunda yeniden yazılır)
         # GUI (RF durumu okuma) ve deney iş parçacığı aynı VISA oturumunu kullanır; komutlar karışmasın
         self.lock = threading.RLock()
 
@@ -77,6 +126,83 @@ class Vna:
         if self.rm is not None:
             self.rm.close()
         print("VNA connection closed. ✅")
+
+    # ---------------- paylaşım ----------------
+
+    def snapshot(self, timeout_ms=5000):
+        """VNA'nın o anki durumu, HİÇBİR ayarı değiştirmeden (trace seçimi bile yapılmaz).
+        Kısa zaman aşımı: VNA ağdan düştüyse GUI dakikalarca beklemesin; ilk hatada vazgeçer."""
+        with self.lock:
+            old = self.res.timeout
+            self.res.timeout = min(old, timeout_ms) if old else timeout_ms
+            try:
+                q = lambda cmd: self.query(cmd).strip()
+                return {
+                    "rf": self.rf_state(),
+                    "cont": bool(int(float(q(f"INIT{CHANNEL}:CONT?")))),
+                    "catalog": sorted(self.catalog()),
+                    "center_hz": float(q(f"SENS{CHANNEL}:FREQ:CENT?")),
+                    "span_hz": float(q(f"SENS{CHANNEL}:FREQ:SPAN?")),
+                    "points": int(float(q(f"SENS{CHANNEL}:SWE:POIN?"))),
+                    "power_dbm": float(q(f"SOUR{CHANNEL}:POW?")),
+                    "note": self.read_note(),
+                }
+            finally:
+                self.res.timeout = old
+
+    def read_note(self):
+        try:
+            text = self.query(f"DISP:WIND{CHANNEL}:TITL:DATA?").strip().strip('"').strip()
+        except Exception:
+            text = ""
+        self.drain_errors()
+        return text
+
+    def write_note(self, text):
+        """Ekran başlığına not (boş = notu kaldır). Hiçbir zaman deneyi durdurmaz: desteklenmezse sessiz geçer."""
+        try:
+            self.write(f'DISP:WIND{CHANNEL}:TITL:DATA "{ascii_text(text)[:NOTE_MAX]}"')
+            self.write(f"DISP:WIND{CHANNEL}:TITL {'ON' if text else 'OFF'}")
+        except Exception as error:
+            print("VNA ekran notu yazılamadı:", error)
+        self.drain_errors()
+
+    def drain_errors(self):
+        """Not komutları desteklenmezse hata kuyruğunda kalan kayıt sonraki error_check'i bozmasın."""
+        for _ in range(10):
+            try:
+                if self.query("SYST:ERR?").strip().startswith(("0", "+0")):
+                    return
+            except Exception:
+                return
+
+    def lock_exclusive(self, timeout_ms=2000):
+        """Deney boyunca VISA kilidi: LabVIEW vb. başka bir VISA istemcisinin komutları reddedilir.
+        Döndürür: True kilitlendi, False bu bağlantıda desteklenmiyor. Kilit başkasındaysa RuntimeError."""
+        try:
+            self.res.lock_excl(timeout=timeout_ms)
+            return True
+        except (AttributeError, NotImplementedError):
+            return False
+        except Exception as error:
+            if "TMO" in str(error) or "timeout" in str(error).lower() or "locked" in str(error).lower():
+                raise RuntimeError("VNA başka bir program tarafından kilitli (LabVIEW?). Deney başlatılmadı.") from error
+            print("VNA VISA kilidi alınamadı (desteklenmiyor olabilir), kilitsiz devam:", error)
+            return False
+
+    def unlock(self):
+        try:
+            self.res.unlock()
+        except Exception:
+            pass
+
+    def go_to_local(self):
+        """Ön paneli serbest bırak (Remote kilidi kalksın; VNA başındaki kişi düğmeleri kullanabilsin)."""
+        try:
+            import pyvisa
+            self.res.control_ren(pyvisa.constants.RENLineOperation.address_gtl)
+        except Exception:
+            pass
 
     # ---------------- helpers ----------------
 
@@ -237,6 +363,8 @@ class Vna:
             raise RuntimeError("RF output turned OFF during VNA setup.")
         self.error_check("final setup")
 
+        if self.note:
+            self.write_note(self.note)     # kurulum pencereleri yeniden açtı: not görünür kalsın
         self.actual = actual
         self.traces = traces
         self.power_dbm = actual["power_dbm"]
@@ -275,8 +403,11 @@ class Vna:
         }
         changed = [f"{k}: {now:g} (beklenen {ref:g})" for k, (now, ref, tol) in checks.items() if abs(now - ref) > tol]
         if changed:
-            raise RuntimeError("VNA ayarı deney sırasında değişmiş — ön panelden ya da başka programdan müdahale? "
-                               + "; ".join(changed) + ". Ölçüm kaydedilmedi.")
+            note = self.read_note()
+            who = (f"Ekrandaki not: \"{note}\"." if note.startswith(NOTE_PREFIX) and note != self.note
+                   else "Ön panelden ya da başka bir programdan (LabVIEW, notebook) müdahale olabilir.")
+            raise RuntimeError("VNA ayarı deney sırasında değişmiş! " + "; ".join(changed)
+                               + f". {who} Ölçüm kaydedilmedi.")
 
     def measure(self):
         """Tek sweep tetikler; (frekans_hz, {trace: dizi | {'real','imag'}}) döndürür."""

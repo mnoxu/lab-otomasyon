@@ -18,6 +18,7 @@ class Config:
     atto_iface: str = "sample"
     vna_address: str = "TCPIP0::10.1.13.62::hpib7,16::INSTR"
     vna_timeout_ms: int = 120000
+    vna_exclusive_lock: bool = True      # deney boyunca VISA kilidi (başka programların komutları reddedilir)
 
     # --- Sıcaklık ---
     temperature_mode: str = "SET_AND_WAIT"   # SET_AND_WAIT | CHECK_ONLY (field/vector)
@@ -162,7 +163,7 @@ GROUPS = {
                  "magnet_temp_max_k", "magnet_temp_max_rise_k"],
     "Alarmlar": ["alarm_sample_max_k", "alarm_magnet_max_k", "alarm_vti_max_k", "alarm_stale_s",
                  "alarm_abort", "alarm_sound", "housekeeping_period_s"],
-    "Bağlantı / Çıktı": ["atto_url", "atto_iface", "vna_address", "vna_timeout_ms",
+    "Bağlantı / Çıktı": ["atto_url", "atto_iface", "vna_address", "vna_timeout_ms", "vna_exclusive_lock",
                          "output_dir", "data_file"],
 }
 
@@ -170,7 +171,7 @@ GROUPS = {
 LABELS = {
     "sample_name": "Numune", "operator": "Operatör", "note": "Not",
     "atto_url": "attoDRY adresi", "atto_iface": "attoDRY arayüzü", "vna_address": "VNA adresi",
-    "vna_timeout_ms": "VNA zaman aşımı", "output_dir": "Kayıt klasörü", "data_file": "Dosya adı",
+    "vna_timeout_ms": "VNA zaman aşımı", "vna_exclusive_lock": "VNA'yı deney boyunca kilitle", "output_dir": "Kayıt klasörü", "data_file": "Dosya adı",
     "temperature_mode": "Sıcaklık modu", "target_temp_k": "Hedef sıcaklık", "temp_tol_k": "Sıcaklık toleransı",
     "temp_stable_hits": "Kararlılık okuması", "temp_poll_s": "Okuma aralığı",
     "temp_thermal_lag_s": "Termal bekleme", "temp_timeout_s": "Zaman aşımı",
@@ -219,6 +220,9 @@ HELP = {
     "atto_iface": "Sıcaklık komutlarının gönderildiği attoDRY arayüzü. Normalde 'sample'.",
     "vna_address": "E8364B'nin VISA adresi. Notebook'lardaki VNA_ADDRESS.",
     "vna_timeout_ms": "Tek bir VNA komutunun en uzun bekleme süresi. Uzun sweep'lerde (çok nokta, düşük IFBW, averaging) büyüt.",
+    "vna_exclusive_lock": "Açıksa deney / kuyruk sürerken VNA'ya VISA kilidi konur: LabVIEW gibi başka bir programın "
+                          "komutları reddedilir, ölçümün bozulmaz. Bağlantı (ağ geçidi) kilidi desteklemiyorsa "
+                          "kilitsiz devam eder. Sorun çıkarsa kapat.",
     "output_dir": "Ölçüm dosyalarının yazılacağı klasör. Yoksa oluşturulur.",
     "data_file": "Veri dosyasının adı. BOŞ bırakırsan otomatik ad verilir (deney_tarih_saat.txt). "
                  "Var olan bir dosyanın üzerine asla yazılmaz.",

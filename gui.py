@@ -51,7 +51,7 @@ os.environ.setdefault("PYQTGRAPH_QT_LIB", "PySide6")    # PyQt5 de kuruluysa pyq
 import pyqtgraph as pg
 
 from lab.config import Config, GROUPS, UNITS, HELP, CHOICES, SAMPLE_FIELDS, label as nice
-from lab.vna import Vna, TRACE_FORMAT_INFO
+from lab.vna import Vna, TRACE_FORMAT_INFO, busy_reasons, note_text, snapshot_changes
 from lab.attodry import START_FUNC
 from lab import sweeps, notify
 from lab.analysis import find_series
@@ -200,6 +200,7 @@ class Bus(QtCore.QObject):
     step = QtCore.Signal(str, str)                 # durum makinesi adımı, detay
     checks = QtCore.Signal(object)                 # cihaz testi sonuçları
     telegram = QtCore.Signal(object, str)          # Telegram komutu: sohbet id, komut
+    vna_taken = QtCore.Signal(str)                 # boştayken VNA'yı başka biri aldı (LabVIEW vb.)
 
 
 class Stream:
@@ -802,6 +803,9 @@ class MainWindow(QtWidgets.QMainWindow):
         abort_key.activated.connect(self.abort_key)
         self.update_buttons()
         self.bus.telegram.connect(self.on_telegram)
+        self.bus.vna_taken.connect(self.on_vna_taken)
+        self.vna_baseline = None       # boşta izleme: VNA'nın bizim bildiğimiz son hali (None = yeniden al)
+        self.vna_notice = None         # açık 'VNA'yı biri aldı' bildirimi
         self.bot = notify.Bot(lambda chat, command: self.bus.telegram.emit(chat, command))
         self.bot.start()                                      # komutlar (/durum, /abort, …) arka planda dinlenir
         QtCore.QTimer.singleShot(500, self.check_recovery)    # pencere göründükten sonra sor
@@ -1525,6 +1529,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.atto, self.vna = atto, vna
         self.update_buttons()
         self.poll()
+        if vna is not None:
+            self.vna_baseline = None
+            threading.Thread(target=self.watch_vna, args=(vna,), daemon=True).start()
+            note = vna.read_note()
+            if busy_reasons({"note": note}, self.vna_owner()):
+                print(f"ℹ VNA ekranında not var: \"{note}\" — başkası kullanıyor olabilir.")
         if self.recover_after_connect:
             self.recover_after_connect = False
             if not error:
@@ -1537,6 +1547,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.vna.res.timeout = 5000        # ağ koptuysa GUI dakikalarca donmasın
             try:
                 self.vna.set_rf(False)
+                if busy_reasons({"note": self.vna.read_note()}, self.vna_owner()) == []:
+                    self.vna.write_note("")            # bizim notumuzsa kaldır
+                self.vna.go_to_local()                 # ön panel düğmeleri tekrar kullanılabilsin
                 self.vna.close()
             except Exception as error:
                 self.vna.res.timeout = timeout
@@ -1559,6 +1572,75 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_buttons()
         self.poll()
         return True
+
+    # ------------------------------------------------------------------ VNA paylaşımı (LabVIEW vb.)
+
+    def vna_owner(self):
+        """VNA ekran notundaki kullanıcı: Operatör (yoksa Windows kullanıcısı) @ bilgisayar adı."""
+        try:
+            name = self.read_field("operator").strip()
+        except Exception:
+            name = ""
+        name = name or os.environ.get("USERNAME", "kullanici")
+        return f"{name}@{os.environ.get('COMPUTERNAME', 'PC')}".replace(" ", "_")
+
+    def vna_free_for(self, action):
+        """VNA'yı değiştirecek bir işten önce: başkası kullanıyor gibi görünüyorsa sor. True = devam."""
+        if self.vna is None:
+            return True
+        try:
+            reasons = busy_reasons(self.vna.snapshot(), self.vna_owner())
+        except Exception as error:
+            return QtWidgets.QMessageBox.question(
+                self, action, f"VNA'nın durumu okunamadı:\n{error}\n\nYine de devam edilsin mi?",
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No) == QtWidgets.QMessageBox.Yes
+        if not reasons:
+            return True
+        print("VNA kullanımda görünüyor: " + "; ".join(reasons))
+        return QtWidgets.QMessageBox.warning(
+            self, "VNA kullanımda olabilir",
+            "VNA şu an başka biri tarafından kullanılıyor gibi görünüyor:\n\n• " + "\n• ".join(reasons) +
+            "\n\nDevam edersen onun trace'leri silinir ve ayarları değişir; LabVIEW'den biri ölçüm alıyorsa "
+            "işi bozulur. Önce sor!\n\nYine de devam edilsin mi?",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No) == QtWidgets.QMessageBox.Yes
+
+    def watch_vna(self, vna):
+        """Bağlıyken ve deney yokken 20 s'de bir VNA'yı (ayar değiştirmeden) okur; bizim bildiğimiz halden
+        farklıysa başka biri (LabVIEW, ön panel, notebook) kullanmaya başlamıştır -> bildirim."""
+        failed = False
+        while self.vna is vna:
+            time.sleep(20)
+            if self.vna is not vna or self.running:
+                continue
+            try:
+                snap = vna.snapshot()
+                failed = False
+            except Exception as error:
+                if not failed:
+                    print("VNA durumu okunamadı (izleme):", error)
+                failed = True
+                continue
+            if self.vna_baseline is None or self.running:
+                self.vna_baseline = snap                   # bağlantı / kendi işimiz sonrası yeni referans
+                continue
+            changes = snapshot_changes(self.vna_baseline, snap)
+            if changes:
+                self.vna_baseline = snap                   # aynı değişiklik için bir kez bildir
+                reasons = busy_reasons(snap, self.vna_owner())
+                self.bus.vna_taken.emit("\n".join(f"• {c}" for c in changes + reasons))
+
+    def on_vna_taken(self, detail):
+        text = ("VNA'yı başka biri kullanmaya başladı (LabVIEW, ön panel ya da başka bir program). "
+                "Bir deney başlatırsan onun ayarları silinir — önce sor.\n\n" + detail)
+        print("⚠ " + text.replace("\n", " "))
+        self.tg("⚠️ " + text)
+        if self.vna_notice is not None:
+            self.vna_notice.close()
+        self.vna_notice = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, "VNA başkası tarafından kullanılıyor",
+                                                text, QtWidgets.QMessageBox.Ok, self)
+        self.vna_notice.setModal(False)                    # programı bekletmez
+        self.vna_notice.show()
 
     def on_rf(self, state):
         self.rf_on = state
@@ -1668,6 +1750,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.manual("Bütün eksenler 0 Oe", lambda cfg: sweeps.Experiment(cfg, self.atto, self.vna).zero_all())
 
     def manual_rf(self, on):
+        if on and not self.vna_free_for("RF aç"):
+            return
+
         def fn(cfg):
             self.vna.set_rf(on)
             self.bus.rf.emit(on)
@@ -1835,6 +1920,8 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, "Disk", problem)
             return
         kind = sweeps.KINDS[item["label"]]
+        if not self.vna_free_for("Deneyi başlat"):
+            return
         pending = sum(i["status"] == "bekliyor" for i in self.queue)
         queue_note = (f"\n\nℹ Kuyrukta bekleyen {pending} iş var. START sadece bu formdaki deneyi çalıştırır; "
                       "kuyruk için: Kuyruk sekmesi → ARM → ▶ KUYRUĞU BAŞLAT." if pending else "")
@@ -1857,12 +1944,44 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_pause.setChecked(False)
         self.active_items = items
 
+        owner = self.vna_owner()
+        what = items[0]["label"] if len(items) == 1 else f"Kuyruk {len(items)} is"
+        use_lock = items[0]["cfg"].vna_exclusive_lock
+
         def job():
+            vna = self.vna
+            vna.note = note_text(owner, what)       # VNA ekranında: kim, ne, ne zamandan beri
+            vna.write_note(vna.note)
+            locked = False
+            try:
+                if use_lock:
+                    locked = vna.lock_exclusive()
+                    print("VNA VISA kilidi: " + ("alındı (başka programların komutları reddedilir)" if locked
+                                                 else "bu bağlantıda desteklenmiyor, kilitsiz devam"))
+                result = run_jobs()
+            except Exception as error:               # kilit başkasındaysa: hiçbir iş başlamadan dur
+                traceback.print_exc()
+                result = (False, str(error))
+            finally:
+                if locked:
+                    vna.unlock()
+                vna.note = ""
+                vna.write_note("")
+                vna.go_to_local()
+            self.bus.done.emit(*result)              # temizlikten SONRA: GUI ancak şimdi 'boşta' olur
+
+        def run_jobs():
             done, paths = 0, []
-            for item in items:
+            for n, item in enumerate(items):
                 try:
                     if sweeps.STOP.is_set():                  # ABORT iki iş arasında basıldıysa
                         raise sweeps.Aborted("Kullanıcı durdurdu (ABORT).")
+                    if n > 0 and item["label"] in sweeps.KINDS:
+                        # Kuyrukta işler arası: o arada başkası (LabVIEW) VNA'yı aldıysa onun işini silme
+                        reasons = busy_reasons(self.vna.snapshot(), owner)
+                        if reasons:
+                            raise RuntimeError("VNA'yı başka biri kullanmaya başlamış; onun ayarları silinmesin diye "
+                                               "kuyruk durdu:\n• " + "\n• ".join(reasons))
                     cfg = Config.from_dict(vars(item["cfg"]))     # kopya: kuyruktaki ayar değişmesin
                     if item["label"] in sweeps.QUEUE_STEPS:
                         self.bus.item_started.emit(item, "")
@@ -1889,16 +2008,13 @@ class MainWindow(QtWidgets.QMainWindow):
                     paths.append(path)
                 except sweeps.Aborted:
                     self.bus.item_done.emit(item, "abort", "ABORT edildi")
-                    self.bus.done.emit(False, f"ABORT edildi ({done}/{len(items)} iş bitti). "
-                                              "Mıknatıs sıfırlama ve RF OFF denendi; log'u kontrol et.")
-                    return
+                    return False, (f"ABORT edildi ({done}/{len(items)} iş bitti). "
+                                   "Mıknatıs sıfırlama ve RF OFF denendi; log'u kontrol et.")
                 except Exception as error:
                     traceback.print_exc()
                     self.bus.item_done.emit(item, "hata", str(error))
-                    self.bus.done.emit(False, f"{item['label']} hata verdi ({done}/{len(items)} iş bitti), "
-                                              f"kuyruk durdu:\n{error}")
-                    return
-            self.bus.done.emit(True, f"Bitti ✅ ({done} iş)\n" + "\n".join(paths))
+                    return False, f"{item['label']} hata verdi ({done}/{len(items)} iş bitti), kuyruk durdu:\n{error}"
+            return True, f"Bitti ✅ ({done} iş)\n" + "\n".join(paths)
 
         def guarded():
             try:
@@ -2259,6 +2375,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if problem:
             QtWidgets.QMessageBox.warning(self, "Disk", problem)
             return
+        if any(i["label"] in sweeps.KINDS for i in pending) and not self.vna_free_for("Kuyruğu başlat"):
+            return
         lines = "\n".join(f"{n}. {item_text(i)}" for n, i in enumerate(pending, start=1))
         answer = QtWidgets.QMessageBox.question(
             self, "Kuyruğu başlat",
@@ -2330,6 +2448,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def on_done(self, ok, message):
         keep_awake(False)
         self.worker = None
+        self.vna_baseline = None       # kendi değişikliklerimiz 'biri VNA'yı aldı' sanılmasın
         self.setWindowTitle(self.base_title)
         self.run_start = None
         self.btn_pause.setChecked(False)

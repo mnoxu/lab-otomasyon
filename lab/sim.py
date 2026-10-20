@@ -116,8 +116,15 @@ class FakeVisa:
     def __init__(self, atto=None, sweep_s=0.3):
         self.atto, self.sweep_s, self.timeout = atto, sweep_s, 0
         self.s = {"CENT": 12.8175e9, "SPAN": 1e9, "POIN": 201, "BAND": 200.0, "POW": -27.0,
-                  "AVER": 0, "OUTP": 0}
+                  "AVER": 0, "OUTP": 0, "CONT": 0}
         self.catalog, self.formats, self.selected = {}, {}, None
+        self.title = ""
+
+    def labview_takeover(self):
+        """Test: başka bir program (LabVIEW) VNA'yı alır: kendi trace'i, sürekli tarama, RF açık, başka frekans."""
+        self.catalog = {"CH1_S11_1": "S11"}
+        self.formats = {"CH1_S11_1": "MLOG"}
+        self.s.update(CONT=1, OUTP=1, CENT=5e9)
 
     def close(self):
         pass
@@ -136,6 +143,10 @@ class FakeVisa:
             self.formats[self.selected] = arg.strip()
         elif head == "OUTP":
             self.s["OUTP"] = int(arg.strip() == "ON")
+        elif head.startswith("INIT") and head.endswith(":CONT"):
+            self.s["CONT"] = int(arg.strip() == "ON")
+        elif head.endswith(":TITL:DATA"):
+            self.title = arg.strip().strip('"')
         elif head.startswith("INIT") and head.endswith(":IMM"):
             time.sleep(self.sweep_s)
         else:
@@ -152,6 +163,10 @@ class FakeVisa:
                  "SYST:ERR?": '+0,"No error"', "OUTP?": str(s["OUTP"])}
         if c in fixed:
             return fixed[c]
+        if c.startswith("INIT") and c.endswith(":CONT?"):
+            return str(s["CONT"])
+        if c.endswith(":TITL:DATA?"):
+            return f'"{self.title}"'
         if c.endswith(":FORM?"):
             return self.formats.get(self.selected, "MLOG")
         if c.endswith(":PAR:CAT?"):

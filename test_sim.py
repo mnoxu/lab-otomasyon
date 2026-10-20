@@ -246,6 +246,39 @@ def test_adaptive(tmp):
     print("OK adaptive field")
 
 
+def test_vna_sharing(tmp):
+    """LabVIEW vb. ile paylaşım: salt okunur durum, ekran notu, 'kullanımda' gerekçeleri, deney ortasında el koyma."""
+    from lab.vna import busy_reasons, note_text, snapshot_changes
+    me, other = "mert@LABPC", "ali@PC2"
+    cfg, atto, vna = make(tmp)
+    before = (dict(vna.res.s), dict(vna.res.catalog))
+    snap = vna.snapshot()
+    assert (dict(vna.res.s), dict(vna.res.catalog)) == before, "snapshot hiçbir ayarı değiştirmemeli"
+    assert busy_reasons(snap, me) == [], snap                              # boş VNA: serbest
+
+    vna.note = note_text(me, "Field")
+    vna.write_note(vna.note)
+    assert vna.read_note() == vna.note and vna.error_check() and len(vna.note) <= 50
+    vna.setup(cfg)                                                         # kendi işimiz: RF açık, bizim not
+    assert busy_reasons(vna.snapshot(), me) == []                          # kendi notumuz -> bizimdir
+    assert any("ali" in r or "KULLANIMDA" in r for r in busy_reasons(vna.snapshot(), other))   # başkası için dolu
+
+    base = vna.snapshot()
+    vna.res.labview_takeover()                                             # LabVIEW aldı (deney ortasında)
+    raises(vna.measure, text="LabVIEW")                                    # ölçüm kaydedilmez, kim olabileceği yazar
+    after = vna.snapshot()
+    changes = " ".join(snapshot_changes(base, after))
+    assert "trace" in changes and "sürekli tarama" in changes, changes
+    reasons = " ".join(busy_reasons(after, me))       # bizim not hâlâ ekranda: yine de LabVIEW fark edilmeli
+    assert "sürekli tarama" in reasons and "CH1_S11_1" in reasons, reasons
+    vna.note = ""
+    vna.write_note("")
+    reasons = " ".join(busy_reasons(vna.snapshot(), me))
+    assert "sürekli tarama" in reasons and "CH1_S11_1" in reasons and "RF" in reasons, reasons
+    assert vna.lock_exclusive() is False                                   # sahte VISA'da kilit yok: kilitsiz devam
+    print("OK VNA sharing (LabVIEW)")
+
+
 def main():
     assert sweeps.build_points([(0, 30, 10), (30, -10, -20)]) == [0, 10, 20, 30, 10, -10]
     assert sweeps.build_points([(5, 5, 0)]) == [5]
@@ -258,6 +291,7 @@ def main():
         test_steps_and_checks(tmp)
         test_series(tmp)
         test_adaptive(tmp)
+        test_vna_sharing(tmp)
         cases = {
             "field": (dict(temperature_mode="CHECK_ONLY", axis_order=["Z", "X"],
                            field_segments_oe={"X": [(0, 10, 10)], "Y": [], "Z": [(0, 20, 10)]}), 5),
