@@ -50,6 +50,7 @@ class FakeAtto(AttoDRY):
                 "IsInQuenchState": False,
             }
             self.field_t = {i: (h / OE_PER_T, now) for i, h in self.H.items()}
+            self.setpoint_t = {i: (h / OE_PER_T, now) for i, h in self.H_target.items()}
             self.status_time = now
             return dict(self.status)
 
@@ -108,6 +109,12 @@ class FakeAtto(AttoDRY):
 
     def start_field_control(self, axis):
         print(f"[SIM] Starting {axis} Field Control")
+
+    def external_change(self, setpoint_k=10.0, z_oe=500.0):
+        """Test: biri attoDRY WebApp'inden (ya da LabVIEW) setpoint ve Z alan hedefini değiştirir."""
+        with self._lock:
+            self.setpoint, self.control = float(setpoint_k), True
+            self.H_target[AXIS_TO_ID["Z"]] = float(z_oe)
 
 
 class FakeVisa:

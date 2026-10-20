@@ -290,8 +290,36 @@ class AttoDRY:
                                           "param": [AXIS_TO_ID[axis]]})
         time.sleep(2.0)
 
+    def targets(self):
+        """Dışarıdan (WebApp, LabVIEW, notebook, başka bilgisayar) değişebilecek hedefler; son bilinen değerler.
+        Bilinmeyen None. Boşta izleme bunları karşılaştırır (bkz. target_changes)."""
+        with self._lock:
+            out = {"Sample setpoint (K)": self.status.get("SampleTemperatureSetting")}
+            for axis, i in AXIS_TO_ID.items():
+                value = self.setpoint_t.get(i)
+                out[f"{axis} alan hedefi (Oe)"] = None if value is None else value[0] * OE_PER_T
+        return out
+
     def fields_oe(self):
         """GUI için son bilinen X/Y/Z alanları (Oe)."""
         with self._lock:
             return {a: self.field_t[i][0] * OE_PER_T if i in self.field_t else None
                     for a, i in AXIS_TO_ID.items()}
+
+
+def target_changes(before, after):
+    """İki targets() arasındaki anlamlı farklar: setpoint 1 mK'den, alan hedefi 0.5 Oe'den fazla değiştiyse.
+    Henüz bilinmeyen (None) değerler fark sayılmaz."""
+    changes = []
+    for key, new in after.items():
+        old = before.get(key)
+        if old is None or new is None:
+            continue
+        try:
+            tol = 1e-3 if key.endswith("(K)") else 0.5
+            if abs(float(new) - float(old)) > tol:
+                changes.append(f"{key}: {float(old):g} → {float(new):g}")
+        except (TypeError, ValueError):
+            if new != old:
+                changes.append(f"{key}: {old} → {new}")
+    return changes

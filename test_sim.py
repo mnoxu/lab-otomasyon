@@ -279,12 +279,30 @@ def test_vna_sharing(tmp):
     print("OK VNA sharing (LabVIEW)")
 
 
+def test_atto_watch():
+    """attoDRY boşta izleme: dışarıdan setpoint / alan hedefi değişikliği yakalanır, bilinmeyen değer fark sayılmaz."""
+    from lab.attodry import target_changes
+    atto = FakeAtto().connect()
+    base = atto.targets()
+    assert set(base) == {"Sample setpoint (K)", "X alan hedefi (Oe)", "Y alan hedefi (Oe)", "Z alan hedefi (Oe)"}
+    atto.request_status()
+    assert target_changes(base, atto.targets()) == []                       # hiçbir şey değişmedi
+    atto.external_change(10.0, 500.0)                                       # biri WebApp'ten değiştirdi
+    atto.request_status()
+    changes = " ".join(target_changes(base, atto.targets()))
+    assert "Sample setpoint (K): 1.65 → 10" in changes and "Z alan hedefi (Oe): 0 → 500" in changes, changes
+    assert target_changes({"Sample setpoint (K)": None}, {"Sample setpoint (K)": 5.0}) == []
+    assert target_changes({"Z alan hedefi (Oe)": 10.0}, {"Z alan hedefi (Oe)": 10.3}) == []      # 0.5 Oe altı
+    print("OK attoDRY idle watch")
+
+
 def main():
     assert sweeps.build_points([(0, 30, 10), (30, -10, -20)]) == [0, 10, 20, 30, 10, -10]
     assert sweeps.build_points([(5, 5, 0)]) == [5]
     test_analysis()
     test_helpers()
     test_telegram()
+    test_atto_watch()
 
     with tempfile.TemporaryDirectory() as tmp:
         test_human_errors(tmp)

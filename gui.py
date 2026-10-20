@@ -52,7 +52,7 @@ import pyqtgraph as pg
 
 from lab.config import Config, GROUPS, UNITS, HELP, CHOICES, SAMPLE_FIELDS, label as nice
 from lab.vna import Vna, TRACE_FORMAT_INFO, busy_reasons, note_text, snapshot_changes
-from lab.attodry import START_FUNC
+from lab.attodry import START_FUNC, target_changes
 from lab import sweeps, notify
 from lab.analysis import find_series
 from plots import SeriesSummary, SweepPlots, Viewer
@@ -201,6 +201,7 @@ class Bus(QtCore.QObject):
     checks = QtCore.Signal(object)                 # cihaz testi sonuçları
     telegram = QtCore.Signal(object, str)          # Telegram komutu: sohbet id, komut
     vna_taken = QtCore.Signal(str)                 # boştayken VNA'yı başka biri aldı (LabVIEW vb.)
+    vna_snapshot = QtCore.Signal(object)           # boşta izlemenin son VNA okuması (Ana Sayfa VNA paneli)
 
 
 class Stream:
@@ -803,9 +804,13 @@ class MainWindow(QtWidgets.QMainWindow):
         abort_key.activated.connect(self.abort_key)
         self.update_buttons()
         self.bus.telegram.connect(self.on_telegram)
-        self.bus.vna_taken.connect(self.on_vna_taken)
+        self.bus.vna_taken.connect(lambda detail: self.notify_external("VNA", detail))
+        self.bus.vna_snapshot.connect(self.on_vna_snapshot)
         self.vna_baseline = None       # boşta izleme: VNA'nın bizim bildiğimiz son hali (None = yeniden al)
-        self.vna_notice = None         # açık 'VNA'yı biri aldı' bildirimi
+        self.vna_last = None           # (son VNA okuması, saat) — Ana Sayfa VNA paneli
+        self.atto_baseline = None      # boşta izleme: attoDRY hedefleri (setpoint, alan hedefleri)
+        self.atto_grace = 0.0          # kendi komutumuzdan sonra bu ana kadar dışarıdan değişiklik aranmaz
+        self.notices = {}              # açık 'dışarıdan değişti' bildirimleri (cihaz -> pencere)
         self.bot = notify.Bot(lambda chat, command: self.bus.telegram.emit(chat, command))
         self.bot.start()                                      # komutlar (/durum, /abort, …) arka planda dinlenir
         QtCore.QTimer.singleShot(500, self.check_recovery)    # pencere göründükten sonra sor
@@ -942,6 +947,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.v_bz = self.small(details, 2, 3, "Bz", "Oe")
         details.setColumnMinimumWidth(2, 30)
         right.addLayout(details)
+        vna_box = QtWidgets.QGroupBox("VNA")
+        vb = QtWidgets.QVBoxLayout(vna_box)
+        self.vna_state = QtWidgets.QLabel("Bağlı değil")
+        self.vna_state.setStyleSheet("font-weight:bold; font-size:11pt; color:#8a96a3;")
+        self.vna_info = QtWidgets.QLabel("", objectName="caption", wordWrap=True)
+        self.vna_info.setTextFormat(Qt.PlainText)
+        vb.addWidget(self.vna_state)
+        vb.addWidget(self.vna_info)
+        right.addWidget(vna_box)
         self.alarm_text = QtWidgets.QLabel("", wordWrap=True)
         self.alarm_text.setStyleSheet("color:#ff3b3b; font-weight:bold; font-size:12pt;")
         self.btn_mute = QtWidgets.QPushButton("Alarm sesini sustur")
@@ -1529,6 +1543,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.atto, self.vna = atto, vna
         self.update_buttons()
         self.poll()
+        self.vna_last = None
+        self.atto_baseline, self.atto_grace = None, time.monotonic() + 10
         if vna is not None:
             self.vna_baseline = None
             threading.Thread(target=self.watch_vna, args=(vna,), daemon=True).start()
@@ -1608,9 +1624,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def watch_vna(self, vna):
         """Bağlıyken ve deney yokken 20 s'de bir VNA'yı (ayar değiştirmeden) okur; bizim bildiğimiz halden
         farklıysa başka biri (LabVIEW, ön panel, notebook) kullanmaya başlamıştır -> bildirim."""
-        failed = False
+        failed, first = False, True
         while self.vna is vna:
-            time.sleep(20)
+            if not first:
+                time.sleep(15)
+            first = False
             if self.vna is not vna or self.running:
                 continue
             try:
@@ -1620,7 +1638,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 if not failed:
                     print("VNA durumu okunamadı (izleme):", error)
                 failed = True
+                self.bus.vna_snapshot.emit({"error": str(error)})
                 continue
+            self.bus.vna_snapshot.emit(snap)
             if self.vna_baseline is None or self.running:
                 self.vna_baseline = snap                   # bağlantı / kendi işimiz sonrası yeni referans
                 continue
@@ -1630,17 +1650,81 @@ class MainWindow(QtWidgets.QMainWindow):
                 reasons = busy_reasons(snap, self.vna_owner())
                 self.bus.vna_taken.emit("\n".join(f"• {c}" for c in changes + reasons))
 
-    def on_vna_taken(self, detail):
-        text = ("VNA'yı başka biri kullanmaya başladı (LabVIEW, ön panel ya da başka bir program). "
-                "Bir deney başlatırsan onun ayarları silinir — önce sor.\n\n" + detail)
+    def notify_external(self, device, detail):
+        """Boştayken cihaz dışarıdan değişti: ekranda bekletmeyen bildirim + log + Telegram."""
+        if device == "VNA":
+            text = ("VNA'yı başka biri kullanmaya başladı (LabVIEW, ön panel ya da başka bir program). "
+                    "Bir deney başlatırsan onun ayarları silinir — önce sor.")
+        else:
+            text = ("attoDRY'de hedef dışarıdan değişti (WebApp, LabVIEW, notebook ya da başka bir bilgisayar). "
+                    "Bu program bir şey göndermedi.")
+        text += "\n\n" + detail
         print("⚠ " + text.replace("\n", " "))
         self.tg("⚠️ " + text)
-        if self.vna_notice is not None:
-            self.vna_notice.close()
-        self.vna_notice = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, "VNA başkası tarafından kullanılıyor",
-                                                text, QtWidgets.QMessageBox.Ok, self)
-        self.vna_notice.setModal(False)                    # programı bekletmez
-        self.vna_notice.show()
+        if device in self.notices:
+            self.notices[device].close()
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, f"{device}: dışarıdan değişiklik", text,
+                                    QtWidgets.QMessageBox.Ok, self)
+        box.setModal(False)                                # programı bekletmez
+        box.show()
+        self.notices[device] = box
+
+    def watch_atto(self):
+        """poll() içinde (2 s): deney yokken attoDRY setpoint / alan hedefi dışarıdan değiştiyse bildir.
+        Kendi komutlarımızdan (deney, manuel) sonra 10 s beklenir: cevapları gecikmeli gelir."""
+        if self.running or self.atto is None or time.monotonic() < self.atto_grace:
+            return
+        now = self.atto.targets()
+        if self.atto_baseline is None:
+            self.atto_baseline = now
+            return
+        changes = target_changes(self.atto_baseline, now)
+        for key, value in now.items():                    # yeni öğrenilen (önceden None) değerleri tamamla
+            if self.atto_baseline.get(key) is None or changes:
+                self.atto_baseline[key] = value
+        if changes:
+            self.notify_external("attoDRY", "\n".join(f"• {c}" for c in changes))
+
+    def on_vna_snapshot(self, snap):
+        self.vna_last = (snap, time.strftime("%H:%M:%S"))
+        self.update_vna_panel()
+
+    def update_vna_panel(self):
+        """Ana Sayfa VNA paneli: bağlantı, kim kullanıyor, RF / sürekli tarama, frekans, trace'ler, ekran notu."""
+        def show(state, color, info):
+            self.vna_state.setText(state)
+            self.vna_state.setStyleSheet(f"font-weight:bold; font-size:11pt; color:{color};")
+            self.vna_info.setText(info)
+
+        if self.vna is None:
+            show("Bağlı değil", "#8a96a3", "")
+            return
+        if self.running and not self.manual_job:
+            a = self.vna.actual or {}
+            info = (f"Merkez {a['center_hz'] / 1e9:.6g} GHz · span {a['span_hz'] / 1e9:.6g} GHz · {a['points']} nokta"
+                    f" · {self.vna.power_dbm:g} dBm\nTrace'ler: {', '.join(self.vna.traces)}" if a else "kuruluyor…")
+            show("🟢 Bizde — deney sürüyor", "#4fe3c1",
+                 info + (f"\nEkran notu: {self.vna.note}" if self.vna.note else ""))
+            return
+        if self.vna_last is None:
+            show("Okunuyor…", "#8a96a3", "")
+            return
+        snap, when = self.vna_last
+        if "error" in snap:
+            show("⚠ Okunamadı", "#ff6b6b", f"{snap['error']}\nSon deneme {when}")
+            return
+        reasons = busy_reasons(snap, self.vna_owner())
+        info = (f"Merkez {snap['center_hz'] / 1e9:.6g} GHz · span {snap['span_hz'] / 1e9:.6g} GHz · "
+                f"{snap['points']} nokta · {snap['power_dbm']:g} dBm\n"
+                f"RF {'AÇIK' if snap['rf'] else 'kapalı'} · sürekli tarama {'AÇIK' if snap['cont'] else 'kapalı'}\n"
+                f"Trace'ler: {', '.join(snap['catalog']) or 'yok'}")
+        if snap.get("note"):
+            info += f"\nEkran notu: {snap['note']}"
+        info += f"\nSon kontrol {when} (15 s'de bir)"
+        if reasons:
+            show("🟠 Başkası kullanıyor olabilir", "#f2a33a", "• " + "\n• ".join(reasons) + "\n\n" + info)
+        else:
+            show("🟢 Serbest", "#4fe3c1", info)
 
     def on_rf(self, state):
         self.rf_on = state
@@ -1769,6 +1853,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.led_rf.set("bad" if rf is None and self.vna is not None else "warn" if rf else "off")
         self.v_rf.setText("?" if rf is None and self.vna is not None else "AÇIK" if rf else "KAPALI")
         self.v_rf.setStyleSheet("color:#f2c12e;" if rf else "color:#8a96a3;")
+        self.update_vna_panel()
         if atto is None or not atto.connected:
             self.cryo.update_state(rf=rf)
             self.field_view.set_field({})
@@ -1811,6 +1896,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                heater=bool(s.get("SampleHeaterPower") or s.get("SampleHeaterDutyCycle")),
                                fields=fields_oe, rf=rf, quench=quench)
         self.field_view.set_field(fields_oe)
+        self.watch_atto()
 
         try:
             self.alarm_cfg = self.get_config()     # form geçici olarak hatalıysa son geçerli limitler kalır
@@ -2449,6 +2535,7 @@ class MainWindow(QtWidgets.QMainWindow):
         keep_awake(False)
         self.worker = None
         self.vna_baseline = None       # kendi değişikliklerimiz 'biri VNA'yı aldı' sanılmasın
+        self.atto_baseline, self.atto_grace = None, time.monotonic() + 10
         self.setWindowTitle(self.base_title)
         self.run_start = None
         self.btn_pause.setChecked(False)

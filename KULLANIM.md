@@ -331,8 +331,13 @@ Aynı VNA'yı başka gruplar LabVIEW ile kullanıyor. Bu program deney başlatı
 - **Kuyrukta işler arasında** tekrar bakar: o arada biri VNA'yı aldıysa onun trace'leri silinmesin diye kuyruk durur.
 - **Deney ortasında** biri ayarları değiştirirse (her ölçümde kontrol edilir) deney güvenli şekilde durur;
   mesajda ekrandaki not ya da "LabVIEW / ön panel olabilir" yazar, Telegram'a da gider.
-- **Bağlıyken ama boştayken** 20 saniyede bir bakar: VNA başka biri tarafından değiştirildiyse ekranda bildirim
-  çıkar ve Telegram'a mesaj gider ("VNA'yı başka biri kullanmaya başladı").
+- **Bağlıyken ama boştayken** 15 saniyede bir bakar: VNA başka biri tarafından değiştirildiyse ekranda bildirim
+  çıkar (programı bekletmez) ve Telegram'a mesaj gider ("VNA'yı başka biri kullanmaya başladı").
+- **Ana Sayfa → VNA paneli:** 🟢 Serbest / 🟠 Başkası kullanıyor olabilir (nedenleriyle) / 🟢 Bizde — deney sürüyor;
+  altında merkez frekans, span, nokta, güç, RF, sürekli tarama, trace'ler, ekran notu ve son kontrol saati.
+- **attoDRY de izlenir:** deney yokken **sample setpoint**'i ya da **X/Y/Z alan hedefi** dışarıdan değişirse
+  (attoDRY WebApp'i, LabVIEW, notebook, başka bir bilgisayardaki bu program) aynı şekilde bildirim + Telegram.
+  Bu programın kendi komutlarından sonraki 10 saniye sayılmaz (kendi değişikliğimiz 'dışarıdan' sanılmasın).
 - **Bağlantıyı kes** ön paneli de serbest bırakır (Remote kilidi kalkar), VNA başındaki kişi düğmeleri kullanabilir.
 
 LabVIEW tarafı bu notu okumaz; onlara VNA ekranındaki **KULLANIMDA** satırına bakmalarını söyle.
