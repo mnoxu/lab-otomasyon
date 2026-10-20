@@ -296,6 +296,42 @@ def test_atto_watch():
     print("OK attoDRY idle watch")
 
 
+def test_version_check(tmp):
+    """Sürüm kontrolü: geçici 'GitHub' (bare repo) + iki kopya; biri gönderince diğeri 'güncelleme var' demeli."""
+    import shutil
+    import subprocess
+    from lab import surum
+    if shutil.which("git") is None:
+        print("SKIP version check (git yok)")
+        return
+    run = lambda cwd, *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd,
+                                         check=True, capture_output=True)
+    origin, a, b = (os.path.join(tmp, n) for n in ("origin.git", "a", "b"))
+    run(tmp, "init", "-q", "--bare", "-b", "main", origin)
+    run(tmp, "clone", "-q", origin, a)
+    with open(os.path.join(a, "x.txt"), "w") as f:
+        f.write("1")
+    run(a, "add", ".")
+    run(a, "commit", "-q", "-m", "ilk")
+    run(a, "push", "-q", "-u", "origin", "main")
+    run(tmp, "clone", "-q", origin, b)
+    real_root = surum.ROOT
+    try:
+        surum.ROOT = b
+        assert surum.check()[0] == "ok", surum.check()
+        with open(os.path.join(a, "x.txt"), "w") as f:
+            f.write("2")
+        run(a, "commit", "-q", "-am", "yeni özellik")
+        run(a, "push", "-q")
+        level, text, detail = surum.check()
+        assert level == "old" and "1 yeni" in text and "yeni özellik" in detail, (level, text, detail)
+        surum.ROOT = tmp                                   # git deposu olmayan klasör (ZIP gibi)
+        assert surum.check()[0] == "warn"
+    finally:
+        surum.ROOT = real_root
+    print("OK version check")
+
+
 def main():
     assert sweeps.build_points([(0, 30, 10), (30, -10, -20)]) == [0, 10, 20, 30, 10, -10]
     assert sweeps.build_points([(5, 5, 0)]) == [5]
@@ -310,6 +346,7 @@ def main():
         test_series(tmp)
         test_adaptive(tmp)
         test_vna_sharing(tmp)
+        test_version_check(tmp)
         cases = {
             "field": (dict(temperature_mode="CHECK_ONLY", axis_order=["Z", "X"],
                            field_segments_oe={"X": [(0, 10, 10)], "Y": [], "Z": [(0, 20, 10)]}), 5),

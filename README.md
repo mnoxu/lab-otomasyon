@@ -50,6 +50,7 @@ Bilgisayardaki klasörde ayrıca (git'e girmez):
 - **`GIT_GONDER.bat`** — iş bitince: testleri çalıştırır → ne değiştirdiğini sorar → commit atar →
   diğerinin değişikliklerini alır → GitHub'a gönderir. Testler geçmezse ya da gönderilecek dosyalarda
   Telegram token'ına benzeyen bir şey varsa **hiçbir şey göndermez**.
+- Program açılınca üst şeritte **sürüm durumu** yazar (güncel ✓ / ⬆ güncelleme var); `lab/surum.py`.
 - Çakışma çıkarsa (ikiniz aynı satırı değiştirdiyseniz) bat durur, commit bilgisayarında kalır, hiçbir şey kaybolmaz.
 - İlk seferde git ad/e-posta sorar; push'ta GitHub girişi için tarayıcı açılabilir.
 

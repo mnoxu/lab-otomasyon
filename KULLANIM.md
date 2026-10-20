@@ -402,3 +402,9 @@ seçince form (deney türü dahil) dolar; numune / operatör / not değişmez. D
 **Kısayollar**: Ctrl+O ayar yükle, Ctrl+S ayar kaydet.
 
 **Pencere boyutu ve konumu** kapanışta hatırlanır (`pencere.ini`).
+
+**Sürüm kontrolü** (üst şeritte, mod etiketinin yanında): açılışta ve sonra 3 saatte bir GitHub'a bakar.
+`Sürüm a1b2c3d — güncel ✓` (yeşil) ya da `⬆ Güncelleme var (3 yeni değişiklik)` (turuncu; ilk görüldüğünde
+ne değiştiğini listeleyen bir pencere de açılır). Tıkla: ayrıntı + yeniden kontrol. Sadece bakar, kodu değiştirmez:
+güncellemek için programı kapat → `GIT_GUNCELLE.bat` → yeniden aç. Klasör ZIP ile indirildiyse ya da internet /
+GitHub girişi yoksa gri "kontrol edilemedi" yazar; program normal çalışır.

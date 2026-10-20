@@ -53,7 +53,7 @@ import pyqtgraph as pg
 from lab.config import Config, GROUPS, UNITS, HELP, CHOICES, SAMPLE_FIELDS, label as nice
 from lab.vna import Vna, TRACE_FORMAT_INFO, busy_reasons, note_text, snapshot_changes
 from lab.attodry import START_FUNC, target_changes
-from lab import sweeps, notify
+from lab import sweeps, notify, surum
 from lab.analysis import find_series
 from plots import SeriesSummary, SweepPlots, Viewer
 
@@ -202,6 +202,7 @@ class Bus(QtCore.QObject):
     telegram = QtCore.Signal(object, str)          # Telegram komutu: sohbet id, komut
     vna_taken = QtCore.Signal(str)                 # boştayken VNA'yı başka biri aldı (LabVIEW vb.)
     vna_snapshot = QtCore.Signal(object)           # boşta izlemenin son VNA okuması (Ana Sayfa VNA paneli)
+    version = QtCore.Signal(str, str, str)         # sürüm kontrolü: seviye, kısa metin, ayrıntı
 
 
 class Stream:
@@ -806,6 +807,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.bus.telegram.connect(self.on_telegram)
         self.bus.vna_taken.connect(lambda detail: self.notify_external("VNA", detail))
         self.bus.vna_snapshot.connect(self.on_vna_snapshot)
+        self.bus.version.connect(self.on_version)
+        self.version_info = ("warn", "", "")
+        self.version_show = False          # sonuç gelince ayrıntı penceresi açılsın mı (kullanıcı tıkladıysa)
+        self.version_told = False          # 'güncelleme var' bildirimi bu oturumda bir kez
+        self.check_version()
+        self.version_timer = QtCore.QTimer(self, interval=3 * 3600 * 1000, timeout=self.check_version)
+        self.version_timer.start()         # açık kalan program da 3 saatte bir bakar
         self.vna_baseline = None       # boşta izleme: VNA'nın bizim bildiğimiz son hali (None = yeniden al)
         self.vna_last = None           # (son VNA okuması, saat) — Ana Sayfa VNA paneli
         self.atto_baseline = None      # boşta izleme: attoDRY hedefleri (setpoint, alan hedefleri)
@@ -880,6 +888,11 @@ class MainWindow(QtWidgets.QMainWindow):
         mode.setStyleSheet(f"background:{'#7a5a00' if SIM else '#1f4f7a'}; font-weight:bold;"
                            " padding:4px 10px; border-radius:4px;")
         h.addWidget(mode)
+        self.btn_version = QtWidgets.QPushButton("Sürüm: kontrol ediliyor…")
+        self.btn_version.setFlat(True)
+        self.btn_version.setToolTip("GitHub'daki en son halle karşılaştırır. Tıkla: ayrıntı + yeniden kontrol.")
+        self.btn_version.clicked.connect(lambda: self.check_version(show=True))
+        h.addWidget(self.btn_version)
         self.btn_pause = QtWidgets.QPushButton("⏸ PAUSE")
         self.btn_pause.setCheckable(True)
         self.btn_pause.setToolTip("Mevcut nokta bitince bekler; alan/sıcaklık/RF yerinde kalır. Tekrar bas: devam.")
@@ -1684,6 +1697,36 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.atto_baseline[key] = value
         if changes:
             self.notify_external("attoDRY", "\n".join(f"• {c}" for c in changes))
+
+    def check_version(self, show=False):
+        """GitHub'a arka planda bakar (git fetch; kodu değiştirmez). show=True: sonucu pencerede göster."""
+        self.version_show = self.version_show or show
+        self.btn_version.setText("Sürüm: kontrol ediliyor…")
+
+        def job():
+            try:
+                self.bus.version.emit(*surum.check())
+            except Exception as error:
+                self.bus.version.emit("warn", "Sürüm: bilinmiyor", f"Kontrol edilemedi: {error}")
+
+        threading.Thread(target=job, daemon=True).start()
+
+    def on_version(self, level, text, detail):
+        self.version_info = (level, text, detail)
+        color = {"ok": "#4fe3c1", "old": "#f2a33a"}.get(level, "#8a96a3")
+        self.btn_version.setText(text)
+        self.btn_version.setStyleSheet(f"color:{color}; font-weight:{'bold' if level == 'old' else 'normal'};")
+        self.btn_version.setToolTip(detail + "\n\nTıkla: ayrıntı + yeniden kontrol.")
+        print(f"Sürüm kontrolü: {text}")
+        if self.version_show or (level == "old" and not self.version_told):
+            self.version_told = self.version_told or level == "old"
+            self.version_show = False
+            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Information if level == "ok" else
+                                        QtWidgets.QMessageBox.Warning, "Sürüm", f"{text}\n\n{detail}",
+                                        QtWidgets.QMessageBox.Ok, self)
+            box.setModal(False)            # programı (ve çalışan deneyi) bekletmez
+            box.show()
+            self.notices["sürüm"] = box
 
     def on_vna_snapshot(self, snap):
         self.vna_last = (snap, time.strftime("%H:%M:%S"))
