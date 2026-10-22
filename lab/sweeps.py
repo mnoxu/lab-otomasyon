@@ -627,11 +627,9 @@ KINDS = {"Field": "field", "Vector |B|": "vector", "Theta-Phi": "theta_phi",
 def preflight(cfg, kind):
     """Deney başlamadan bütün hedefleri kontrol eder (form, kuyruk ve run() başında). Hata: ValueError.
     Motorlar aynı kontrolleri yine yapar; bu, saatlerce bekledikten sonra hata almamak için."""
-    from .vna import validate_traces
     from .config import check_types
     c = cfg
     check_types(c)                 # bozuk / elle düzenlenmiş json: tip ve sonlu sayı kontrolü
-    validate_traces(c.traces)
     if c.temperature_mode not in ("SET_AND_WAIT", "CHECK_ONLY"):
         raise ValueError(f"Sıcaklık modu SET_AND_WAIT ya da CHECK_ONLY olmalı, '{c.temperature_mode}' değil.")
     if c.rf_power_dbm > c.max_source_power_dbm and kind != "power":
@@ -783,7 +781,8 @@ FIXED_COLS = {"field": 7, "vector": 16, "theta_phi": 16, "power": 7, "temperatur
 
 
 def estimate_bytes(cfg, kind):
-    row = FIXED_COLS[kind] * 17 + sum(width + 1 for *_, width in trace_columns(cfg.traces))
+    trace_width = sum(width + 1 for *_, width in trace_columns(cfg.traces)) if cfg.traces else 4 * 23   # trace'ler deney başında okunur: 4 varsay
+    row = FIXED_COLS[kind] * 17 + trace_width
     return count_points(cfg, kind) * cfg.points * row
 
 
@@ -803,6 +802,11 @@ def run(kind, cfg, atto, vna, on_point=None, on_step=None):
     print(f"\n{'=' * 78}\n{kind.upper()} SWEEP START\nData file: {path}\n{'=' * 78}")
     try:
         preflight(cfg, kind)
+        exp.step("Hazırlık", "VNA trace'leri okunuyor")
+        vna.discover(cfg)              # tablo kolonları için trace'ler motorlardan önce bilinmeli
+        config_path = os.path.splitext(path)[0] + "_config.json"
+        if os.path.exists(config_path):      # GUI deneyden önce yazdı: okunan trace'ler de girsin
+            cfg.save(config_path)
         getattr(exp, kind)(path)
         print(f"\n{'=' * 78}\n{kind.upper()} SWEEP FINISHED ✅\nData file: {path}\n{'=' * 78}")
         return path

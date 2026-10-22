@@ -64,8 +64,9 @@ def note_text(owner, what):
 
 def busy_reasons(snap, owner):
     """Salt okunur VNA durumundan 'başkası kullanıyor olabilir' gerekçeleri. Boş liste = serbest görünüyor.
-    Ekrandaki not bizimse sadece 'RF açık' sayılmaz (bizim işimiz açmış olabilir); sürekli tarama ve yabancı
-    trace'ler yine sayılır: LabVIEW not yazmaz, bizim not dururken de cihazı alabilir."""
+    Ekrandaki not bizimse sadece 'RF açık' sayılmaz (bizim işimiz açmış olabilir); sürekli tarama yine
+    sayılır: LabVIEW not yazmaz, bizim not dururken de cihazı alabilir. Trace'ler artık ölçüm ayarının
+    kendisi (VNA'dakini olduğu gibi okuruz), bu yüzden 'yabancı trace' diye bir gerekçe yok."""
     note = snap.get("note", "")
     ours = note.startswith(NOTE_PREFIX) and f" {ascii_text(owner)} " in f"{note} "
     reasons = []
@@ -75,9 +76,6 @@ def busy_reasons(snap, owner):
         reasons.append("sürekli tarama açık (biri şu an ölçüm alıyor olabilir)")
     if snap.get("rf") and not ours:
         reasons.append("RF çıkışı açık")
-    foreign = [t for t in snap.get("catalog", []) if t not in TRACE_DEFINITIONS]
-    if foreign:
-        reasons.append("başka bir programın trace'leri: " + ", ".join(foreign[:6]) + (" …" if len(foreign) > 6 else ""))
     return reasons
 
 
@@ -102,6 +100,8 @@ class Vna:
         self.address = address
         self.actual = None
         self.traces = []
+        self.trace_map = {}     # dosya/grafik adı (CH1_S21_MLOG) -> VNA'daki gerçek trace adı
+        self._discovered = None     # trace'leri okunan cfg: setup() aynı cfg için tekrar okumaz
         self.power_dbm = None
         self.note = ""          # bu programın ekrana yazdığı son not (setup sonunda yeniden yazılır)
         # GUI (RF durumu okuma) ve deney iş parçacığı aynı VISA oturumunu kullanır; komutlar karışmasın
@@ -245,10 +245,42 @@ class Vna:
 
     # ---------------- setup ----------------
 
+    def discover(self, cfg):
+        """State dosyasını (açıksa) yükler, sonra VNA'daki mevcut trace'leri OLDUĞU GİBİ okur (silmez, kurmaz,
+        pencerelere dokunmaz). Her trace'in S-parametresi ve formatı VNA'dan alınır; dosya/grafik adı
+        CH1_<S>_<FORMAT>. cfg.traces bununla doldurulur ve döndürülür."""
+        if cfg.use_state_recall:
+            print("Recalling VNA state:", cfg.state_file)
+            self.write(f"MMEM:LOAD '{cfg.state_file}'")
+            self.opc()
+        found = self.catalog()
+        if not found:
+            raise RuntimeError("VNA'da hiç trace yok. VNA'da ölçmek istediğin trace'leri aç, sonra deneyi başlat.")
+        names = {}
+        for actual, parameter in found.items():
+            if parameter not in ("S11", "S21", "S12", "S22"):
+                raise RuntimeError(f"VNA'daki '{actual}' trace'i {parameter} ölçüyor; sadece S11/S21/S12/S22 "
+                                   "destekleniyor. VNA'dan kaldır ya da S-parametresine çevir.")
+            self.write(f"CALC{CHANNEL}:PAR:SEL '{actual}'")
+            self.opc()
+            fmt = normalize_format(self.query(f"CALC{CHANNEL}:FORM?"))
+            if fmt not in TRACE_FORMAT_INFO:
+                raise RuntimeError(f"VNA'daki '{actual}' trace'inin formatı ({fmt}) desteklenmiyor.")
+            name = f"CH1_{parameter}_{fmt}"
+            if name in names:
+                raise RuntimeError(f"VNA'da {parameter} / {fmt} iki kez var ('{names[name]}' ve '{actual}'); "
+                                   "aynı trace iki kez ölçülemez, birini kaldır.")
+            names[name] = actual
+        validate_traces(list(names))
+        self.error_check("trace discovery")
+        self.trace_map = names
+        self._discovered = cfg
+        cfg.traces = list(names)
+        print("VNA trace'leri (VNA'dan okundu):", ", ".join(f"{n} ('{a}')" for n, a in names.items()))
+        return cfg.traces
+
     def setup(self, cfg, power_dbm=None):
-        """Trace'leri kurar, sweep ayarlarını yazar ve doğrular, RF'yi açar."""
-        traces = list(cfg.traces)
-        validate_traces(traces)
+        """Sweep ayarlarını yazar ve doğrular, RF'yi açar. Trace'lere dokunmaz (discover okur)."""
         power_dbm = cfg.rf_power_dbm if power_dbm is None else float(power_dbm)
         if power_dbm > cfg.max_source_power_dbm + 1e-12:
             raise RuntimeError(f"RF power {power_dbm:g} dBm exceeds software limit {cfg.max_source_power_dbm:g} dBm.")
@@ -260,46 +292,9 @@ class Vna:
         print("Device  :", self.query("*IDN?").strip())
         print("Options :", self.query("*OPT?").strip())
 
-        if cfg.use_state_recall:
-            print("Recalling VNA state:", cfg.state_file)
-            self.write(f"MMEM:LOAD '{cfg.state_file}'")
-            self.opc()
-
-        for name in list(self.catalog()):
-            self.write(f"CALC{CHANNEL}:PAR:DEL '{name}'")
-            self.opc()
-        if self.catalog():
-            raise RuntimeError("Could not clear CH1 measurement catalog.")
-
-        # 1-4 trace -> pencere 1, 5-8 -> pencere 2 (E8364B tek pencerede fazlasını reddedebiliyor)
-        for window in (1, 2):
-            if window == 2 and len(traces) <= 4:
-                try:
-                    self.write("DISP:WIND2:STAT OFF")
-                except Exception:
-                    pass
-                continue
-            self.write(f"DISP:WIND{window}:STAT ON")
-            for trace_number in range(32, 0, -1):
-                self.write(f"DISP:WIND{window}:TRAC{trace_number}:DEL")
-        self.write("*CLS")
-
-        print("Creating traces:")
-        for number, name in enumerate(traces, start=1):
-            parameter, fmt = TRACE_DEFINITIONS[name]
-            window, slot = (1, number) if number <= 4 else (2, number - 4)
-            print(f"  {name} | {parameter} | {fmt} | window {window}")
-            self.write("*CLS")
-            self.write(f"CALC{CHANNEL}:PAR:DEF '{name}',{parameter}")
-            self.write(f"DISP:WIND{window}:TRAC{slot}:FEED '{name}'")
-            self.write(f"CALC{CHANNEL}:PAR:SEL '{name}'")
-            self.write(f"CALC{CHANNEL}:FORM {fmt}")
-            self.opc()
-            self.error_check(name)
-            self.verify_format(fmt, context=name)
-
-        if set(self.catalog()) != set(traces):
-            raise RuntimeError("VNA catalog does not match selected traces.")
+        if self._discovered is not cfg:
+            self.discover(cfg)
+        traces = list(cfg.traces)
 
         self.write(f"SENS{CHANNEL}:SWE:TYPE LIN")
         self.write(f"SENS{CHANNEL}:FREQ:CENT {cfg.center_ghz * 1e9}")
@@ -434,11 +429,10 @@ class Vna:
         data = {}
         for name in self.traces:
             _, fmt = TRACE_DEFINITIONS[name]
-            self.write(f"CALC{CHANNEL}:PAR:SEL '{name}'")
-            self.write(f"CALC{CHANNEL}:FORM {fmt}")
+            self.write(f"CALC{CHANNEL}:PAR:SEL '{self.trace_map[name]}'")
             self.opc()
-            self.error_check(f"{name} select/format")
-            self.verify_format(fmt, context=f"{name} before FDATA")
+            self.error_check(f"{name} select")
+            self.verify_format(fmt, context=f"{name} before FDATA")   # biri ön panelden formatı değiştirdiyse veri yanlış olur
             values = np.array(self.res.query_ascii_values(f"CALC{CHANNEL}:DATA? FDATA"), dtype=float)
             expected = points * TRACE_FORMAT_INFO[fmt]["values_per_point"]
             if len(values) != expected:

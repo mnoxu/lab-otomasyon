@@ -51,7 +51,7 @@ os.environ.setdefault("PYQTGRAPH_QT_LIB", "PySide6")    # PyQt5 de kuruluysa pyq
 import pyqtgraph as pg
 
 from lab.config import Config, GROUPS, UNITS, HELP, CHOICES, SAMPLE_FIELDS, label as nice
-from lab.vna import Vna, TRACE_FORMAT_INFO, busy_reasons, note_text, snapshot_changes
+from lab.vna import Vna, busy_reasons, note_text, snapshot_changes
 from lab.attodry import START_FUNC, target_changes
 from lab import sweeps, notify, surum
 from lab.analysis import find_series
@@ -326,50 +326,6 @@ def norm(x):
     if isinstance(x, (list, tuple)):
         return [norm(v) for v in x]
     return x
-
-
-class TracePicker(QtWidgets.QWidget):
-    """S-parametre x format onay kutusu matrisi (en fazla 8; sıra = seçim sırası)."""
-    changed = QtCore.Signal()
-
-    def __init__(self):
-        super().__init__()
-        grid = QtWidgets.QGridLayout(self)
-        grid.setSpacing(2)
-        self.order, self.boxes = [], {}
-        for col, fmt in enumerate(TRACE_FORMAT_INFO, start=1):
-            grid.addWidget(QtWidgets.QLabel(fmt), 0, col, alignment=Qt.AlignCenter)
-        for row, s in enumerate(("S11", "S21", "S12", "S22"), start=1):
-            grid.addWidget(QtWidgets.QLabel(s), row, 0)
-            for col, fmt in enumerate(TRACE_FORMAT_INFO, start=1):
-                name = f"CH1_{s}_{fmt}"
-                box = QtWidgets.QCheckBox()
-                box.toggled.connect(lambda on, n=name: self._toggle(n, on))
-                self.boxes[name] = box
-                grid.addWidget(box, row, col, alignment=Qt.AlignCenter)
-
-    def _toggle(self, name, on):
-        if on and name not in self.order:
-            if len(self.order) >= 8:
-                self.boxes[name].setChecked(False)
-                return
-            self.order.append(name)
-        elif not on and name in self.order:
-            self.order.remove(name)
-        self.changed.emit()
-
-    def value(self):
-        return list(self.order)
-
-    def set_value(self, names):
-        self.blockSignals(True)
-        for box in self.boxes.values():
-            box.setChecked(False)
-        for name in names:
-            if name in self.boxes:
-                self.boxes[name].setChecked(True)
-        self.blockSignals(False)
-        self.changed.emit()
 
 
 class SegmentTable(QtWidgets.QWidget):
@@ -1027,7 +983,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.kind_stack.addWidget(sub)
             self.kind_pages[kind] = sub
         lv.addWidget(self.kind_box)
-        box = QtWidgets.QGroupBox("VNA (temel — trace'ler ve diğerleri: Ayarlar → VNA)")
+        box = QtWidgets.QGroupBox("VNA (temel — diğerleri: Ayarlar → VNA; trace'ler VNA'dan okunur)")
         form = QtWidgets.QFormLayout(box)
         for name in BASIC_VNA:
             self.add_field(form, name)
@@ -1122,8 +1078,8 @@ class MainWindow(QtWidgets.QMainWindow):
         """Bir ayar satırı: ad + ? + ↺ ve uygun giriş kutusu. Değişince: kopyalar eşitlenir, kontrol, ön izleme."""
         mark = help_label(name)
         mark.reset.clicked.connect(lambda: self.reset_field(name))
-        if name in ("traces", "field_segments_oe"):
-            widget = TracePicker() if name == "traces" else SegmentTable()
+        if name == "field_segments_oe":
+            widget = SegmentTable()
             widget.changed.connect(lambda n=name: self.field_changed(n))
             form.addRow(mark)
             form.addRow(widget)
@@ -1385,8 +1341,6 @@ class MainWindow(QtWidgets.QMainWindow):
         for widget in self.inputs[name]:
             if isinstance(widget, SegmentTable):
                 widget.set_value(value, axis_order)
-            elif isinstance(widget, TracePicker):
-                widget.set_value(value)
             elif isinstance(widget, QtWidgets.QCheckBox):
                 widget.setChecked(bool(value))
             elif isinstance(widget, QtWidgets.QComboBox):
@@ -1429,7 +1383,7 @@ class MainWindow(QtWidgets.QMainWindow):
         default = getattr(self.defaults, name)
         shown = widget.text() if isinstance(widget, QtWidgets.QLineEdit) else ""
         try:
-            if isinstance(widget, (TracePicker, SegmentTable)):
+            if isinstance(widget, SegmentTable):
                 return widget.value()
             if isinstance(widget, QtWidgets.QCheckBox):
                 return widget.isChecked()
@@ -2057,7 +2011,7 @@ class MainWindow(QtWidgets.QMainWindow):
         answer = QtWidgets.QMessageBox.question(
             self, "Deneyi başlat",
             f"{summary(item['label'], cfg)}\n\n{sweeps.count_points(cfg, kind)} nokta, en az ≈ "
-            f"{sweeps.format_duration(sweeps.estimate_s(cfg, kind))}\nTraces: {', '.join(cfg.traces)}\n"
+            f"{sweeps.format_duration(sweeps.estimate_s(cfg, kind))}\nTrace'ler: VNA'daki mevcut trace'ler (deney başında okunur)\n"
             f"VNA: {cfg.center_ghz} GHz ± {cfg.span_ghz / 2} GHz, {cfg.points} nokta, {cfg.ifbw_hz} Hz IFBW"
             f"{self.limit_warning([item])}{queue_note}\n\nBaşlatılsın mı?")
         if answer != QtWidgets.QMessageBox.Yes:

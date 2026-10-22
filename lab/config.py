@@ -41,8 +41,7 @@ class Config:
     rec_b_att_db: float = 0.0
     averaging_on: bool = False
     averaging_count: int = 4
-    traces: list = field(default_factory=lambda: [
-        "CH1_S22_MLOG", "CH1_S22_PHAS", "CH1_S22_MLIN", "CH1_S22_GDEL"])
+    traces: list = field(default_factory=list)   # formda yok: deney başında VNA'daki mevcut trace'lerden doldurulur
 
     # --- Mıknatıs ---
     field_tol_oe: float = 1.0
@@ -154,7 +153,7 @@ GROUPS = {
     "Temperature": ["temp_start_k", "temp_stop_k", "temp_step_k", "return_to_start_temp", "return_temp_k",
                     "rf_off_before_return"],
     "VNA": ["center_ghz", "span_ghz", "points", "ifbw_hz", "rf_power_dbm", "rec_a_att_db",
-            "rec_b_att_db", "averaging_on", "averaging_count", "traces",
+            "rec_b_att_db", "averaging_on", "averaging_count",
             "use_state_recall", "state_file"],
     "Sıcaklık": ["temp_tol_k", "temp_stable_hits", "temp_poll_s", "temp_thermal_lag_s",
                  "temp_timeout_s"],
@@ -178,7 +177,7 @@ LABELS = {
     "use_state_recall": "State dosyası yükle", "state_file": "State dosyası",
     "center_ghz": "Merkez frekans", "span_ghz": "Span", "points": "Nokta sayısı", "ifbw_hz": "IF bant genişliği",
     "rf_power_dbm": "RF güç", "rec_a_att_db": "Alıcı A zayıflatma", "rec_b_att_db": "Alıcı B zayıflatma",
-    "averaging_on": "Averaging", "averaging_count": "Averaging sayısı", "traces": "Trace'ler",
+    "averaging_on": "Averaging", "averaging_count": "Averaging sayısı",
     "field_tol_oe": "Alan toleransı", "field_stable_hits": "Kararlılık okuması", "field_poll_s": "Okuma aralığı",
     "field_settle_s": "Oturma beklemesi", "field_timeout_s": "Zaman aşımı",
     "axis_hard_limit_oe": "Eksen sınırları (Oe)", "total_field_limit_oe": "Toplam |B| sınırı (Oe)",
@@ -236,7 +235,8 @@ HELP = {
     "temp_thermal_lag_s": "Sıcaklık oturduktan sonra örneğin ısınması/soğuması için ek bekleme.",
     "temp_timeout_s": "Sıcaklık bu sürede oturmazsa deney hata verip durur.",
     # VNA
-    "use_state_recall": "Açıksa kurulumdan önce VNA'ya State dosyası yüklenir (kalibrasyon vb.).",
+    "use_state_recall": "Açıksa deney başında VNA'ya State dosyası yüklenir (kalibrasyon vb.). Ölçülecek trace'ler "
+                        "VNA'da o an ne varsa (state yüklendiyse ondan sonra) oradan okunur.",
     "state_file": "VNA'nın kendi diskindeki state dosyası (ör. D:\\recall_state3.cst).",
     "center_ghz": "Frekans taramasının merkezi.",
     "span_ghz": "Frekans taramasının genişliği. Tarama: merkez ± span/2.",
@@ -247,8 +247,6 @@ HELP = {
     "rec_b_att_db": "B alıcısı zayıflatıcısı.",
     "averaging_on": "Açıksa her noktada 'Averaging sayısı' kadar sweep alınıp ortalanır.",
     "averaging_count": "Averaging açıkken nokta başına sweep sayısı.",
-    "traces": "Ölçülecek S-parametresi x format kombinasyonları (en fazla 8). Seçim sırası VNA'daki trace sırasıdır: "
-              "ilk 4 pencere 1'e, sonraki 4 pencere 2'ye.",
     # Mıknatıs
     "field_tol_oe": "Alan bu kadar sapmayla 'hedefte' sayılır.",
     "field_stable_hits": "Alanın oturdu sayılması için art arda kaç okumanın tolerans içinde olması gerektiği.",

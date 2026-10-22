@@ -127,6 +127,11 @@ class FakeVisa:
         self.catalog, self.formats, self.selected = {}, {}, None
         self.title = ""
 
+    def preset_traces(self, *traces):
+        """Test: VNA'da (ön panelden / state'ten gelmiş gibi) hazır trace'ler: (ad, S-parametresi, format)."""
+        self.catalog = {name: parameter for name, parameter, _ in traces}
+        self.formats = {name: fmt for name, _, fmt in traces}
+
     def labview_takeover(self):
         """Test: başka bir program (LabVIEW) VNA'yı alır: kendi trace'i, sürekli tarama, RF açık, başka frekans."""
         self.catalog = {"CH1_S11_1": "S11"}

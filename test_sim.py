@@ -15,12 +15,15 @@ from lab import sweeps
 
 def make(tmp, **kw):
     cfg = Config(**{**dict(output_dir=tmp, points=51, temp_poll_s=0.1, temp_thermal_lag_s=0, temp_stable_hits=2,
-                           field_poll_s=0.05, field_settle_s=0, use_state_recall=False,
-                           traces=["CH1_S21_MLOG", "CH1_S21_PHAS", "CH1_S21_POL", "CH1_S21_GDEL", "CH1_S21_SWR"]),
+                           field_poll_s=0.05, field_settle_s=0, use_state_recall=False),
                     **kw})
     atto = FakeAtto().connect()
     atto.TAU_S = 0.3
-    return cfg, atto, Vna("SIM", resource=FakeVisa(atto, sweep_s=0))
+    visa = FakeVisa(atto, sweep_s=0)
+    # trace'ler VNA'da hazır (ad önemsiz: program S-parametresi + formatı VNA'dan okur)
+    visa.preset_traces(("Tr1", "S21", "MLOG"), ("Tr2", "S21", "PHAS"), ("Tr3", "S21", "POL"),
+                       ("Tr4", "S21", "GDEL"), ("Tr5", "S21", "SWR"))
+    return cfg, atto, Vna("SIM", resource=visa)
 
 
 def rows(path):
@@ -129,7 +132,6 @@ def test_human_errors(tmp):
     raises(pf, Config(rf_power_dbm=5), "field", text="Maks. kaynak")
     raises(pf, Config(power_stop_dbm=3), "power", text="Maks. kaynak")
     raises(pf, Config(temperature_points_k=[1.65, 500]), "temperature", text="1.3–300")
-    raises(pf, Config(traces=[]), "field")
     raises(pf, Config(data_file="olcum:1.txt"), "field", text="karakter")
     raises(pf, Config(axis_hard_limit_oe=500), "field", text="Eksen sınırları")
     raises(pf, Config(points=2.5), "field", text="Nokta sayısı")             # elle bozulmuş json
@@ -150,6 +152,17 @@ def test_human_errors(tmp):
     raises(vna.measure, text="RF OUTPUT kapalı")
     raises(vna.setup, Config(rf_power_dbm=5, max_source_power_dbm=0, use_state_recall=False), text="software limit")
 
+    # trace'ler VNA'dan okunur: ad önemsiz, VNA'ya dokunulmaz; desteklenmeyen / çift / boş durum deneyi başlatmaz
+    cfg, atto, vna = make(tmp)
+    before = (dict(vna.res.catalog), dict(vna.res.formats))
+    assert vna.discover(cfg) == ["CH1_S21_MLOG", "CH1_S21_PHAS", "CH1_S21_POL", "CH1_S21_GDEL", "CH1_S21_SWR"]
+    assert vna.trace_map["CH1_S21_POL"] == "Tr3" and (dict(vna.res.catalog), dict(vna.res.formats)) == before
+    vna.res.preset_traces(("A", "S21", "MLOG"), ("B", "S21", "MLOG"))
+    raises(vna.discover, cfg, text="iki kez")
+    vna.res.preset_traces(("A", "R1", "MLOG"))
+    raises(vna.discover, cfg, text="R1")
+    vna.res.preset_traces()
+    raises(vna.discover, cfg, text="hiç trace yok")
     # attoDRY'den alan değiştirilirse ölçüm yapılmamalı; küçük gürültü sorun olmamalı
     exp = sweeps.Experiment(cfg, atto, vna)
     exp.check_field((0.1, -0.2, 100.3), (0, 0, 100))
@@ -159,7 +172,11 @@ def test_human_errors(tmp):
 
 def test_steps_and_checks(tmp):
     """Kuyruk yardımcı adımları ve cihaz testi."""
+    import shutil
+    from collections import namedtuple
     from lab.check import run_checks
+    usage = namedtuple("usage", "total used free")
+    shutil.disk_usage = lambda path: usage(500e9, 400e9, 100e9)      # test bilgisayarın gerçek boş diskine bağlı olmasın
     cfg, atto, vna = make(tmp, axis_hard_limit_oe={"X": 500, "Y": 500, "Z": 500})
     results = run_checks(cfg, atto, vna)
     assert all(level == "ok" for level, *_ in results), [r for r in results if r[0] != "ok"]
@@ -270,11 +287,11 @@ def test_vna_sharing(tmp):
     changes = " ".join(snapshot_changes(base, after))
     assert "trace" in changes and "sürekli tarama" in changes, changes
     reasons = " ".join(busy_reasons(after, me))       # bizim not hâlâ ekranda: yine de LabVIEW fark edilmeli
-    assert "sürekli tarama" in reasons and "CH1_S11_1" in reasons, reasons
+    assert "sürekli tarama" in reasons, reasons
     vna.note = ""
     vna.write_note("")
     reasons = " ".join(busy_reasons(vna.snapshot(), me))
-    assert "sürekli tarama" in reasons and "CH1_S11_1" in reasons and "RF" in reasons, reasons
+    assert "sürekli tarama" in reasons and "RF" in reasons, reasons
     assert vna.lock_exclusive() is False                                   # sahte VISA'da kilit yok: kilitsiz devam
     print("OK VNA sharing (LabVIEW)")
 
