@@ -215,6 +215,22 @@ tarama değişkenidir (ör. Bz). Lejantta değişen ayarlar yazar (ör. `Hedef s
 - Ölçüm sürerken de açık kalabilir; yeni biten işler için **↻ Yenile**. **Klasör…** başka bir klasöre bakar.
 - Rezonans bulma, Grafikler sekmesindeki ile aynıdır: tek rezonans, medyan baz çizgisi (fit değil).
 
+### Geçmiş sekmesi ve ölçüm notları
+
+**Geçmiş** sekmesi kayıt klasöründeki (ve alt klasörlerindeki) bütün ölçümleri tek tabloda gösterir: tarih, numune,
+deney, seri, durum (✅ bitti / ❌ hata / ■ abort), süre, nokta sayısı, notlar, dosya. Sekmeye her geçişte yeniden taranır.
+
+- **Ara** kutusu: numune, not, operatör, tarih… (ör. `YIG-3 kablo` → ikisini de içerenler). Deney ve durum süzgeci.
+- Sütun başlığına tıklayınca sıralar. **Çift tık** → ölçüm Veri sekmesinde açılır.
+- **Not (sonra)** sütunu: çift tıkla, yaz, Enter. **Ayar notu** = deneyden önce Numune kutusuna yazılan not.
+- **Seçilenleri karşılaştır…**: Ctrl / Shift ile birkaç ölçüm seç → rezonansları (f_res / FWHM / Q) tek grafikte
+  üst üste (dünkü ve bugünkü ölçüm gibi). Tarama değişkenleri farklıysa grafiğin altında uyarır.
+- **Bitince not:** deney ya da kuyruk bitince **tek bir** "Ölçüm nasıldı?" penceresi açılır; kuyruktaki her ölçüm
+  için bir kutu. **Kuyruk sırasında hiç sorulmaz**, pencere de hiçbir şeyi bekletmez (gece kuyruğu kimseyi beklemez,
+  yeni kuyruk başlatılabilir). Boş bırakılan not yazılmaz; **Sonra** → Geçmiş sekmesinden eklersin.
+- Sonuç ve not, veri dosyasının yanındaki `<ad>_sonuc.json`'da durur (klasörü taşısan da veriyle gider).
+  Bu özellikten önceki ölçümler **? (eski)** görünür; onlara da not yazabilirsin.
+
 ## 8. Manuel sekmesi (deney yokken)
 
 - **Cihaz testi:** hiçbir ayarı değiştirmeden kontrol eder — attoDRY durumu, hata kodu, quench, sıcaklıklar,

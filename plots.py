@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 from lab.analysis import (default_x, find_resonance, find_series, read_txt, series_curves,
                           split_points, write_series_csv)
 from lab.vna import TRACE_DEFINITIONS, TRACE_FORMAT_INFO
+from lab import gecmis
 
 RECENT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "son_dosyalar.json")
 
@@ -387,11 +388,13 @@ class SeriesSummary(QtWidgets.QDialog):
     """'Seri üret' ile ölçülmüş dosyaların rezonanslarını tek grafikte üst üste çizer (her iş bir eğri)."""
     Y = {"f_res (GHz)": ("f0", 1e-9), "FWHM (MHz)": ("fwhm", 1e-6), "Q": ("q", 1.0)}
 
-    def __init__(self, folder, parent=None):
+    def __init__(self, folder, parent=None, entries=None):
+        """entries verilirse (Geçmiş → Karşılaştır): klasör taranmaz, sadece bu ölçümler çizilir.
+        entries: [(sıra, veri_yolu, ayarlar)]; ayarlar['_label'] eğrinin adı olur."""
         super().__init__(parent)
-        self.setWindowTitle("Seri özeti")
+        self.setWindowTitle("Seri özeti" if entries is None else "Ölçümleri karşılaştır")
         self.resize(1100, 700)
-        self.folder, self.series, self.curves = folder, {}, []
+        self.folder, self.series, self.curves, self.fixed = folder, {}, [], entries
         v = QtWidgets.QVBoxLayout(self)
         bar = QtWidgets.QHBoxLayout()
         pick = QtWidgets.QPushButton("Klasör…")
@@ -414,6 +417,9 @@ class SeriesSummary(QtWidgets.QDialog):
                        self.mode_combo, self.y_combo, export):
             bar.addWidget(widget)
         bar.insertStretch(3, 1)
+        if entries is not None:
+            for widget in (pick, refresh, self.folder_label):
+                widget.hide()
         v.addLayout(bar)
         self.plot = pg.PlotWidget()
         self.plot.showGrid(x=True, y=True, alpha=0.2)
@@ -436,7 +442,7 @@ class SeriesSummary(QtWidgets.QDialog):
 
     def scan(self):
         current = self.series_combo.currentText()
-        self.series = find_series(self.folder)
+        self.series = find_series(self.folder) if self.fixed is None else {"Seçilen ölçümler": self.fixed}
         self.folder_label.setText(self.folder)
         self.series_combo.blockSignals(True)
         self.series_combo.clear()
@@ -476,14 +482,18 @@ class SeriesSummary(QtWidgets.QDialog):
             self.plot.plot(c["x"], c[key] * scale, pen=pg.mkPen(color, width=2), symbol="o", symbolSize=5,
                            symbolBrush=color, name=f"{c['index']}. {c['label']}")
         if good:
-            self.plot.setLabel("bottom", good[0]["x_label"])
+            self.plot.setLabel("bottom", " / ".join(dict.fromkeys(c["x_label"] for c in good)))
         self.plot.setLabel("left", self.y_combo.currentText())
         self.plot.setTitle(f"{self.series_combo.currentText()} — {len(good)} ölçüm")
         bad = [c for c in self.curves if "error" in c]
         empty = [c for c in good if not len(c["x"])]
         notes = [f"{c['index']}. {os.path.basename(c['path'])}: {c['error']}" for c in bad]
         notes += [f"{c['index']}. {c['label']}: rezonans bulunamadı" for c in empty]
-        self.info.setText("Her eğri serideki bir ölçüm; x = o ölçümün kendi tarama değişkeni."
+        if len({c["x_label"] for c in good}) > 1:
+            notes.append("ölçümlerin tarama değişkeni farklı (x ekseni aynı büyüklük değil): "
+                         + ", ".join(dict.fromkeys(c["x_label"] for c in good)))
+        self.info.setText(f"Her eğri {'serideki' if self.fixed is None else 'seçilen'} bir ölçüm; "
+                          "x = o ölçümün kendi tarama değişkeni."
                           + ("\n⚠ " + "\n⚠ ".join(notes) if notes else ""))
 
     def export(self):
@@ -496,3 +506,218 @@ class SeriesSummary(QtWidgets.QDialog):
                 write_series_csv(path, self.curves)
             except OSError as error:
                 QtWidgets.QMessageBox.warning(self, "Kaydedilemedi", str(error))
+
+
+# ------------------------------------------------------------------
+# Ölçüm geçmişi + "nasıldı?" notu
+# ------------------------------------------------------------------
+
+STATUS_ICON = {"bitti": "✅ bitti", "hata": "❌ hata", "abort": "■ abort", "?": "? (eski)"}
+
+
+def entry_label(e):
+    return f"{e['date']} {e['sample'] or ''} {gecmis.KIND_NAMES.get(e['kind'], e['kind'])}".strip()
+
+
+class HistoryPage(QtWidgets.QWidget):
+    """Klasördeki bütün ölçümler tek tabloda. Not sütunu düzenlenebilir (_sonuc.json'a yazılır).
+    Çift tık: Veri sekmesinde aç. Birkaç satır seçip 'Karşılaştır': rezonansları üst üste."""
+    COLUMNS = ["Tarih", "Numune", "Deney", "Seri", "Durum", "Süre", "Nokta", "Not (sonra)", "Ayar notu", "Dosya"]
+    NOTE = 7
+
+    def __init__(self, open_in_viewer, get_folder):
+        super().__init__()
+        self.open_in_viewer, self.get_folder = open_in_viewer, get_folder
+        self.folder, self.entries, self.shown = "", [], []
+        v = QtWidgets.QVBoxLayout(self)
+        bar = QtWidgets.QHBoxLayout()
+        pick = QtWidgets.QPushButton("Klasör…")
+        pick.setToolTip("Başka bir ölçüm klasörü göster (normalde: Kayıt klasörü ayarı).")
+        pick.clicked.connect(self.pick_folder)
+        refresh = QtWidgets.QPushButton("↻ Yenile")
+        refresh.clicked.connect(lambda: self.load())
+        self.folder_label = QtWidgets.QLabel("", objectName="caption")
+        self.search = QtWidgets.QLineEdit(placeholderText="Ara: numune, not, operatör, tarih… (ör. YIG-3 kablo)")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.fill)
+        self.kind_combo = QtWidgets.QComboBox()
+        self.kind_combo.addItems(["Bütün deneyler", *gecmis.KIND_NAMES.values()])
+        self.kind_combo.currentTextChanged.connect(self.fill)
+        self.status_combo = QtWidgets.QComboBox()
+        self.status_combo.addItems(["Bütün durumlar", *STATUS_ICON.values()])
+        self.status_combo.currentTextChanged.connect(self.fill)
+        for widget in (pick, refresh, self.folder_label):
+            bar.addWidget(widget)
+        bar.addStretch(1)
+        v.addLayout(bar)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(self.search, 1)
+        row.addWidget(self.kind_combo)
+        row.addWidget(self.status_combo)
+        v.addLayout(row)
+
+        self.table = QtWidgets.QTableWidget(0, len(self.COLUMNS))
+        self.table.setHorizontalHeaderLabels(self.COLUMNS)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.DoubleClicked | QtWidgets.QAbstractItemView.EditKeyPressed)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(self.NOTE, QtWidgets.QHeaderView.Stretch)
+        self.table.cellDoubleClicked.connect(self.double_clicked)
+        self.table.itemChanged.connect(self.note_edited)
+        v.addWidget(self.table, 1)
+
+        bottom = QtWidgets.QHBoxLayout()
+        self.info = QtWidgets.QLabel("", objectName="caption")
+        compare = QtWidgets.QPushButton("Seçilenleri karşılaştır…")
+        compare.setToolTip("Seçili ölçümlerin rezonanslarını (f_res / FWHM / Q) tek grafikte üst üste çizer. "
+                           "Ctrl / Shift ile birden fazla satır seç.")
+        compare.clicked.connect(self.compare)
+        view = QtWidgets.QPushButton("Veri sekmesinde aç")
+        view.clicked.connect(lambda: self.double_clicked(self.table.currentRow(), 0))
+        folder = QtWidgets.QPushButton("Klasörü aç")
+        folder.clicked.connect(self.open_folder)
+        bottom.addWidget(self.info, 1)
+        for widget in (view, compare, folder):
+            bottom.addWidget(widget)
+        v.addLayout(bottom)
+
+    def pick_folder(self):
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self, "Ölçüm klasörü", self.folder)
+        if folder:
+            self.load(folder)
+
+    def load(self, folder=None):
+        """folder yoksa: daha önce elle seçilen klasör, o da yoksa Kayıt klasörü ayarı."""
+        self.folder = folder or self.folder or self.get_folder()
+        self.folder_label.setText(self.folder)
+        self.entries = gecmis.scan(self.folder)
+        self.fill()
+
+    def fill(self, *_):
+        kind = self.kind_combo.currentText()
+        status = self.status_combo.currentText()
+        self.shown = [e for e in self.entries if gecmis.matches(e, self.search.text())
+                      and (kind == "Bütün deneyler" or gecmis.KIND_NAMES.get(e["kind"]) == kind)
+                      and (status == "Bütün durumlar" or STATUS_ICON.get(e["status"], e["status"]) == status)]
+        self.table.blockSignals(True)
+        self.table.setSortingEnabled(False)
+        self.table.setRowCount(len(self.shown))
+        for r, e in enumerate(self.shown):
+            duration = e["duration_s"]
+            values = [e["date"], e["sample"], gecmis.KIND_NAMES.get(e["kind"], e["kind"] or "?"), e["series"],
+                      STATUS_ICON.get(e["status"], e["status"]),
+                      "" if duration is None else format_minutes(duration),
+                      "" if e["points"] is None else str(e["points"]), e["note"], e["cfg_note"],
+                      os.path.basename(e["path"]) + ("" if e["exists"] else "  (veri dosyası yok)")]
+            for c, value in enumerate(values):
+                item = QtWidgets.QTableWidgetItem(value)
+                item.setData(Qt.UserRole, r)          # sıralamadan sonra da doğru ölçüme gitsin
+                if c != self.NOTE:
+                    item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                if c == 4 and e["message"]:
+                    item.setToolTip(e["message"])
+                if c == self.NOTE:
+                    item.setToolTip("Çift tıkla, yaz, Enter: ölçümün yanındaki _sonuc.json'a kaydedilir.")
+                self.table.setItem(r, c, item)
+        self.table.setSortingEnabled(True)
+        self.table.blockSignals(False)
+        waiting = sum(1 for e in self.shown if e["status"] != "?" and not e["note"])
+        self.info.setText(f"{len(self.shown)} / {len(self.entries)} ölçüm"
+                          + (f" · {waiting} tanesinin notu yok" if waiting else ""))
+
+    def entry_at(self, row):
+        item = self.table.item(row, 0)
+        return None if item is None else self.shown[item.data(Qt.UserRole)]
+
+    def double_clicked(self, row, column):
+        entry = self.entry_at(row)
+        if entry is None or column == self.NOTE:
+            return
+        if not entry["exists"]:
+            QtWidgets.QMessageBox.warning(self, "Geçmiş", f"Veri dosyası bulunamadı:\n{entry['path']}")
+            return
+        self.open_in_viewer(entry["path"])
+
+    def note_edited(self, item):
+        if item.column() != self.NOTE:
+            return
+        entry = self.shown[item.data(Qt.UserRole)]
+        try:
+            gecmis.set_note(entry["path"], item.text())
+            entry["note"] = item.text().strip()
+        except OSError as error:
+            QtWidgets.QMessageBox.warning(self, "Not kaydedilemedi", str(error))
+
+    def selected_entries(self):
+        rows = sorted({i.row() for i in self.table.selectedItems()})
+        return [e for e in (self.entry_at(r) for r in rows) if e is not None and e["exists"]]
+
+    def compare(self):
+        chosen = self.selected_entries()
+        if not chosen:
+            QtWidgets.QMessageBox.information(self, "Karşılaştır", "Tablodan en az bir ölçüm seç (Ctrl / Shift ile birden fazla).")
+            return
+        entries = [(n, e["path"], {**e["cfg"], "series_params": [], "_label": entry_label(e)})
+                   for n, e in enumerate(chosen, start=1)]
+        self.compare_window = SeriesSummary(self.folder, self, entries=entries)      # modsuz
+        self.compare_window.show()
+
+    def open_folder(self):
+        from PySide6 import QtGui
+        entry = self.entry_at(self.table.currentRow())
+        target = os.path.dirname(entry["path"]) if entry else self.folder
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(target))
+
+
+def format_minutes(seconds):
+    minutes = int(round(float(seconds) / 60))
+    return f"{minutes} dk" if minutes < 60 else f"{minutes // 60} sa {minutes % 60} dk"
+
+
+class NoteDialog(QtWidgets.QDialog):
+    """Deney / kuyruk bitince BİR KEZ açılır: biten her ölçüm için bir not kutusu. Modsuz: hiçbir şeyi
+    bekletmez, yeni kuyruk başlatmayı engellemez. Boş bırakılan not yazılmaz; sonra Geçmiş sekmesinden eklenir."""
+
+    def __init__(self, items, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Ölçüm nasıldı?")
+        self.setModal(False)
+        self.resize(720, min(160 + 60 * len(items), 640))
+        v = QtWidgets.QVBoxLayout(self)
+        v.addWidget(QtWidgets.QLabel("Kısa bir not yaz (ör. 'kablo oynadı, 20. noktadan sonra güvenilmez'). "
+                                     "Boş bırakabilirsin; sonra Geçmiş sekmesinden de eklenir.", wordWrap=True))
+        body = QtWidgets.QWidget()
+        form = QtWidgets.QFormLayout(body)
+        self.edits = []
+        for path, title in items:
+            edit = QtWidgets.QLineEdit(gecmis.read_result(path).get("note", ""), placeholderText="not (isteğe bağlı)")
+            label = QtWidgets.QLabel(title, wordWrap=True)
+            label.setToolTip(path)
+            form.addRow(label, edit)
+            self.edits.append((path, edit))
+        scroll = QtWidgets.QScrollArea(widgetResizable=True)
+        scroll.setWidget(body)
+        v.addWidget(scroll, 1)
+        buttons = QtWidgets.QDialogButtonBox()
+        buttons.addButton("Kaydet", QtWidgets.QDialogButtonBox.AcceptRole)
+        buttons.addButton("Sonra", QtWidgets.QDialogButtonBox.RejectRole)
+        buttons.accepted.connect(self.save)
+        buttons.rejected.connect(self.reject)
+        v.addWidget(buttons)
+        if self.edits:
+            self.edits[0][1].setFocus()
+
+    def save(self):
+        failed = []
+        for path, edit in self.edits:
+            if edit.text().strip():
+                try:
+                    gecmis.set_note(path, edit.text())
+                except OSError as error:
+                    failed.append(f"{os.path.basename(path)}: {error}")
+        if failed:
+            QtWidgets.QMessageBox.warning(self, "Not kaydedilemedi", "\n".join(failed))
+        self.accept()

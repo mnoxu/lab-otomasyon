@@ -53,9 +53,9 @@ import pyqtgraph as pg
 from lab.config import Config, GROUPS, UNITS, HELP, CHOICES, SAMPLE_FIELDS, label as nice
 from lab.vna import Vna, TRACE_FORMAT_INFO, busy_reasons, note_text, snapshot_changes
 from lab.attodry import START_FUNC, HW_AXIS_MAX_OE, HW_VECTOR_MAX_OE, target_changes
-from lab import sweeps, notify, surum
+from lab import sweeps, notify, surum, gecmis
 from lab.analysis import find_series
-from plots import SeriesSummary, SweepPlots, Viewer
+from plots import HistoryPage, NoteDialog, SeriesSummary, SweepPlots, Viewer
 
 SIM = "--sim" in sys.argv
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -876,11 +876,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.page_manual = self.build_manual()
         self.viewer = Viewer(HERE)
         self.viewer.setWindowFlags(Qt.Widget)       # ayrı pencere değil, sekmenin içinde
+        self.history = HistoryPage(self.view_file, self.history_folder)
         self.page_settings = self.build_settings()
         for page, title in ((self.page_home, "Ana Sayfa"), (self.page_experiment, "Deney"),
                             (self.plots, "Grafikler"), (self.page_queue, "Kuyruk"), (self.page_manual, "Manuel"),
-                            (self.viewer, "Veri"), (self.page_settings, "Ayarlar")):
+                            (self.viewer, "Veri"), (self.history, "Geçmiş"), (self.page_settings, "Ayarlar")):
             self.main_tabs.addTab(page, title)
+        # Geçmiş sekmesine her geçişte klasör yeniden taranır (yeni biten ölçümler, başka yerden eklenen notlar)
+        self.main_tabs.currentChanged.connect(
+            lambda i: self.history.load() if self.main_tabs.widget(i) is self.history else None)
 
         menu = self.menuBar().addMenu("Dosya")
         menu.addAction("Ayar yükle…", self.load_config).setShortcut(QtGui.QKeySequence.Open)    # Ctrl+O
@@ -2536,6 +2540,46 @@ class MainWindow(QtWidgets.QMainWindow):
         self.refresh_queue()
         print(f">>> Kuyruğa {len(new_items)} iş eklendi ({base['label']}, seri '{series}').")
 
+    def view_file(self, path):
+        """Geçmiş sekmesinden: ölçümü Veri sekmesinde aç."""
+        self.main_tabs.setCurrentWidget(self.viewer)
+        self.viewer.open(path)
+
+    def history_folder(self):
+        try:
+            folder = self.read_field("output_dir")
+        except ValueError:
+            folder = ""
+        return folder if os.path.isdir(folder) or not self.last_path else os.path.dirname(self.last_path)
+
+    def save_result(self, item, status, message):
+        """Biten / duran her ölçümün sonucu veri dosyasının yanına (_sonuc.json): Geçmiş sekmesi bunu okur."""
+        path = item.get("path")
+        if not path or item["label"] not in sweeps.KINDS:
+            return
+        last = self.plots.points[-1] if self.plots.points else None
+        try:
+            gecmis.write_result(
+                path, kind=sweeps.KINDS[item["label"]], status=status,
+                message="" if status == "bitti" else str(message)[:2000],
+                started=item.get("started_at", ""), finished=time.strftime("%Y-%m-%d %H:%M"),
+                duration_s=round(time.monotonic() - self.run_start, 1) if self.run_start else None,
+                points=len(self.plots.points), planned=last["total"] if last else None)
+        except OSError as error:
+            print("Sonuç dosyası (_sonuc.json) yazılamadı:", error)
+
+    def ask_notes(self):
+        """Deney / kuyruk bittikten sonra TEK pencere: biten bütün ölçümler için not. Kuyruk sırasında hiç
+        sorulmaz (gece kuyruğu kimseyi beklemez); modsuz, yeni kuyruğu da engellemez."""
+        icon = {"bitti": "✅", "hata": "❌", "abort": "■"}
+        items = [(i["path"], f"{icon.get(i['status'], '')} {n}. {item_text(i)}")
+                 for n, i in enumerate(self.active_items, start=1)
+                 if i.get("path") and i["label"] in sweeps.KINDS and i["status"] in icon and os.path.exists(i["path"])]
+        if items:
+            dialog = NoteDialog(items, self)
+            dialog.show()
+            self.notices["not"] = dialog
+
     def open_series_summary(self):
         try:
             folder = self.read_field("output_dir")
@@ -2570,6 +2614,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def on_item_started(self, item, path):
         item["status"], item["path"] = "çalışıyor", path
+        item["started_at"] = time.strftime("%Y-%m-%d %H:%M")
         self.current = item
         n = next(k for k, x in enumerate(self.active_items, start=1) if x is item)
         self.set_job(f"İş {n}/{len(self.active_items)}: {item['label']}")
@@ -2586,6 +2631,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def on_item_done(self, item, status, message):
         item["status"] = status
+        self.save_result(item, status, message)
         self.current = None
         took = sweeps.format_duration(time.monotonic() - self.run_start) if self.run_start else "?"
         n = next((k for k, x in enumerate(self.active_items, start=1) if x is item), 0)
@@ -2664,6 +2710,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if manual and ok:
             print(f">>> {message}")    # başarılı manuel komut için pencere açma
             return
+        if not manual:
+            self.ask_notes()
         pending = sum(i["status"] == "bekliyor" for i in self.queue)
         if pending and not manual:
             message += (f"\n\nℹ Kuyrukta hâlâ bekleyen {pending} iş var (kendiliğinden başlamaz). "

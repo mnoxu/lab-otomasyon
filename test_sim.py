@@ -401,6 +401,42 @@ def test_magnet_limits(tmp):
     print("OK magnet hardware limits")
 
 
+def test_history(tmp):
+    """Ölçüm geçmişi: _sonuc.json yazılır, not sonucu silmez, klasör taraması + arama, eski ölçüm '?' görünür,
+    karşılaştırma eğrisi seçilen etiketi alır."""
+    import json
+    import shutil
+    from lab import gecmis
+    from lab.analysis import series_curves
+    folder = os.path.join(tmp, "gecmis")
+    os.makedirs(folder)
+    cfg, atto, vna = make(folder, sample_name="YIG-3", note="yeni kablo", temperature_mode="CHECK_ONLY",
+                          field_segments_oe={"X": [], "Y": [], "Z": [(0, 10, 10)]})
+    path = sweeps.run("field", cfg, atto, vna)
+    cfg.data_file = path
+    cfg.save(os.path.splitext(path)[0] + "_config.json")
+    gecmis.write_result(path, kind="field", status="bitti", finished="2099-01-01 10:00", duration_s=125, points=2)
+    gecmis.set_note(path, "  kablo oynadı  ")
+    gecmis.write_result(path, status="bitti")                     # sonradan yazmak notu silmemeli
+    assert gecmis.read_result(path)["note"] == "kablo oynadı"
+    # eski ölçüm: _sonuc.json yok, tür dosya adından
+    old = os.path.join(folder, "YIG-3_power_20261001_120000.txt")
+    shutil.copy(path, old)
+    with open(os.path.splitext(old)[0] + "_config.json", "w", encoding="utf-8") as f:
+        json.dump({"sample_name": "YIG-3", "data_file": old}, f)
+    with open(os.path.join(folder, "bozuk_config.json"), "w") as f:
+        f.write("{yarım")
+    entries = gecmis.scan(folder)
+    assert [e["status"] for e in entries] == ["bitti", "?"], [(e["status"], e["date"]) for e in entries]
+    new_e, old_e = entries
+    assert new_e["kind"] == "field" and new_e["note"] == "kablo oynadı" and new_e["cfg_note"] == "yeni kablo"
+    assert old_e["kind"] == "power" and old_e["note"] == ""
+    assert gecmis.matches(new_e, "yig-3 KABLO") and not gecmis.matches(old_e, "kablo")
+    curves = series_curves([(1, new_e["path"], {**new_e["cfg"], "series_params": [], "_label": "dün"})])
+    assert curves[0]["label"] == "dün" and "error" not in curves[0], curves[0]
+    print("OK history + notes")
+
+
 def main():
     assert sweeps.build_points([(0, 30, 10), (30, -10, -20)]) == [0, 10, 20, 30, 10, -10]
     assert sweeps.build_points([(5, 5, 0)]) == [5]
@@ -411,6 +447,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         test_human_errors(tmp)
+        test_history(tmp)
         test_magnet_limits(tmp)
         test_steps_and_checks(tmp)
         test_series(tmp)

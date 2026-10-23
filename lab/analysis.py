@@ -152,7 +152,7 @@ def format_value(value):
 def series_label(cfg):
     """'Hedef sıcaklık=3, RF güç=-20' — seride değişen ayarlar."""
     return ", ".join(f"{label(p)}={format_value(cfg.get(p))}" for p in cfg.get("series_params") or []) \
-        or f"#{cfg.get('series_index')}"
+        or cfg.get("_label") or f"#{cfg.get('series_index')}"      # _label: Geçmiş → Karşılaştır
 
 
 def series_curves(entries, trace=None, mode="auto"):
