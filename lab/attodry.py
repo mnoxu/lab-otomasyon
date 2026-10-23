@@ -8,6 +8,14 @@ import socketio
 AXIS_TO_ID = {"X": 2, "Y": 1, "Z": 0}
 OE_PER_T = 10000.0
 
+# Mıknatıs donanım sınırları (attoDRY2100, 9-1-1 T vektör mıknatıs; kurulum notları). Formdan değiştirilemez:
+# kullanıcının Eksen sınırları / Toplam |B| sınırı ancak bunlardan küçük olabilir (bkz. sweeps.check_target).
+HW_AXIS_MAX_OE = {"X": 10000.0, "Y": 10000.0, "Z": 90000.0}   # tek eksen: X/Y 1 T, Z 9 T
+HW_VECTOR_MAX_OE = 10000.0      # birden fazla eksen sıfırdan farklıysa toplam |B| en fazla 1 T
+RAMP_OE_PER_S = 40.0            # yaklaşık rampa hızı (9 T -> 0 ~ 2250 s); zaman aşımı ve süre tahmini için
+QUENCH_K = 7.9                  # mıknatıs bu sıcaklıkta quench olabilir
+MAGNET_TRIP_K = 7.0             # ayar ne olursa olsun bu sıcaklığın üstünde deney durur (quench'ten önce son emniyet)
+
 SETPOINT_PROPS = ["SampleSetPoint", "SetPoint"]
 START_FUNC = "startHeaterZoneMode"
 STOP_FUNC = "stopTempControl"

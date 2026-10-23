@@ -7,6 +7,8 @@ import tempfile
 
 import numpy as np
 
+from .attodry import HW_AXIS_MAX_OE, HW_VECTOR_MAX_OE, MAGNET_TRIP_K, QUENCH_K
+
 
 def run_checks(cfg, atto, vna):
     """[(seviye, ad, ayrıntı)] döndürür; seviye: 'ok' | 'warn' | 'bad'."""
@@ -36,9 +38,13 @@ def run_checks(cfg, atto, vna):
     def magnet_temp():
         value = float(status["MagnetTemperature"])
         limit = cfg.magnet_temp_max_k
+        text = (f"{value:.3f} K (sınır {limit if limit is not None else '-'} K, acil durdurma {MAGNET_TRIP_K:g} K, "
+                f"quench {QUENCH_K:g} K)")
+        if value > MAGNET_TRIP_K:
+            return "bad", text
         if limit is not None and value > limit:
-            return "warn", f"{value:.3f} K (sınır {limit} K)"
-        return "ok", f"{value:.3f} K"
+            return "warn", text
+        return "ok", text
 
     def vti():
         value = atto.read_vti()
@@ -55,10 +61,10 @@ def run_checks(cfg, atto, vna):
         return "ok", text
 
     def limits():
-        lim = cfg.axis_hard_limit_oe or {}
-        if all(lim.get(a) is None for a in "XYZ"):
-            return "warn", "tanımlı değil — Ayarlar → Mıknatıs → Eksen sınırları"
-        return "ok", ", ".join(f"{a}: {lim.get(a)}" for a in "XYZ") + " Oe"
+        from .sweeps import axis_limit, check_limits, vector_limit
+        check_limits(cfg)
+        return "ok", (", ".join(f"{a}: {axis_limit(cfg, a):g}" for a in "XYZ") + f" Oe, vektör |B|: {vector_limit(cfg):g} Oe"
+                      f" (donanım: X/Y {HW_AXIS_MAX_OE['X']:g}, Z {HW_AXIS_MAX_OE['Z']:g}, vektör {HW_VECTOR_MAX_OE:g})")
 
     check("attoDRY durum mesajı", get_status)
     if status:

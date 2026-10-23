@@ -8,12 +8,12 @@ import threading
 
 import numpy as np
 
-from .attodry import AttoDRY, AXIS_TO_ID, OE_PER_T, SETPOINT_PROPS, START_FUNC
+from .attodry import AttoDRY, AXIS_TO_ID, OE_PER_T, RAMP_OE_PER_S, SETPOINT_PROPS, START_FUNC
 
 
 class FakeAtto(AttoDRY):
     TAU_S = 3.0              # sıcaklık zaman sabiti
-    RAMP_OE_PER_S = 60.0     # mıknatıs rampası
+    RAMP_OE_PER_S = RAMP_OE_PER_S     # gerçek mıknatısla aynı rampa: zaman aşımı mantığı test edilsin
 
     def __init__(self, url="sim", iface="sample"):
         self.url, self.iface = url, iface

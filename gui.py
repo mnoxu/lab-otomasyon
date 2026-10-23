@@ -52,7 +52,7 @@ import pyqtgraph as pg
 
 from lab.config import Config, GROUPS, UNITS, HELP, CHOICES, SAMPLE_FIELDS, label as nice
 from lab.vna import Vna, TRACE_FORMAT_INFO, busy_reasons, note_text, snapshot_changes
-from lab.attodry import START_FUNC, target_changes
+from lab.attodry import START_FUNC, HW_AXIS_MAX_OE, HW_VECTOR_MAX_OE, target_changes
 from lab import sweeps, notify, surum
 from lab.analysis import find_series
 from plots import SeriesSummary, SweepPlots, Viewer
@@ -98,6 +98,10 @@ def item_estimate(item):
     if item["label"] in sweeps.QUEUE_STEPS:
         return sweeps.step_estimate(item["label"], item.get("param"), item["cfg"])
     return sweeps.estimate_s(item["cfg"], sweeps.KINDS[item["label"]])
+
+
+HW_LIMITS_TEXT = (f"Kullanıcı sınırı yok: donanım sınırları uygulanıyor (X/Y {HW_AXIS_MAX_OE['X'] / 1e4:g} T, "
+                  f"Z {HW_AXIS_MAX_OE['Z'] / 1e4:g} T, vektör {HW_VECTOR_MAX_OE / 1e4:g} T).")
 
 
 def no_limits(cfg):
@@ -1475,11 +1479,11 @@ class MainWindow(QtWidgets.QMainWindow):
             value = ast.literal_eval(text or "None")
             number = lambda v: v is None or (isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0)
             if name in OPTIONAL_NUMBERS and not number(value):
-                raise ValueError("0 ya da pozitif bir sayı olmalı, ya da None (sınır yok)")
+                raise ValueError("0 ya da pozitif bir sayı olmalı, ya da None (kullanıcı sınırı yok)")
             if name == "axis_hard_limit_oe":
                 value = {} if value is None else value
                 if not isinstance(value, dict) or set(value) - set("XYZ") or not all(map(number, value.values())):
-                    raise ValueError("{'X': 500, 'Y': 500, 'Z': 1000} biçiminde olmalı (None = sınır yok)")
+                    raise ValueError("{'X': 500, 'Y': 500, 'Z': 1000} biçiminde olmalı (None = donanım sınırı)")
                 value = {a: value.get(a) for a in "XYZ"}
             return value
         except Exception as error:
@@ -1891,9 +1895,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
         total = float(np.sqrt(sum(v * v for v in target.values())))
         try:
-            warn = "\n\n⚠ EKSEN SINIRI TANIMLI DEĞİL (Mıknatıs sekmesi)!" if no_limits(self.get_config()) else ""
-        except ValueError:
-            warn = ""
+            cfg = self.get_config()
+            sweeps.check_limits(cfg)
+            sweeps.check_target(cfg, tuple(target[a] for a in "XYZ"))     # deneylerle aynı kurallar
+        except ValueError as error:
+            QtWidgets.QMessageBox.warning(self, "Alan", f"Bu alan gönderilemez:\n{error}")
+            return
+        warn = f"\n\nℹ {HW_LIMITS_TEXT}" if no_limits(cfg) else ""
         if QtWidgets.QMessageBox.question(
                 self, "Alan", f"Bx = {target['X']:g} Oe\nBy = {target['Y']:g} Oe\nBz = {target['Z']:g} Oe\n"
                 f"|B| = {total:.1f} Oe{warn}\n\nMıknatısa gönderilsin mi?",
@@ -1903,15 +1911,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
         def fn(cfg):
             exp = sweeps.Experiment(cfg, self.atto, self.vna)
-            if cfg.total_field_limit_oe is not None and total > cfg.total_field_limit_oe:
-                raise RuntimeError(f"|B|={total:.3f} Oe exceeds total-field limit {cfg.total_field_limit_oe} Oe.")
-            for axis in "XYZ":         # önce hepsini limitlere karşı kontrol et, sonra gönder
-                limit = cfg.axis_hard_limit_oe.get(axis)
-                if limit is not None and abs(target[axis]) > limit:
-                    raise RuntimeError(f"{axis} target {target[axis]} Oe exceeds hard limit {limit} Oe.")
+            sweeps.check_limits(cfg)
+            sweeps.check_target(cfg, tuple(target[a] for a in "XYZ"))     # göndermeden önce hedefin tamamı
             for axis in "XYZ":
                 self.atto.start_field_control(axis)
-                exp.set_axis(axis, target[axis])
+            exp.set_xyz(tuple(target[a] for a in "XYZ"))     # diğer eksenlerin hedefleriyle birlikte, küçülen önce
 
         self.manual("Alan " + ", ".join(f"B{a.lower()}={v:g}" for a, v in target.items()) + " Oe", fn)
 
@@ -2876,11 +2880,11 @@ class MainWindow(QtWidgets.QMainWindow):
                          "Komutlar:\n" + "\n".join(f"/{c} — {d}" for c, d in notify.COMMANDS.items()))
 
     def limit_warning(self, items):
-        """Gerçek cihazda mıknatıslı deney sınırsız başlatılıyorsa onay penceresine uyarı satırı."""
+        """Mıknatıslı deneyde kullanıcı sınırı yoksa onay penceresine bilgi: donanım sınırları yine de uygulanır."""
         magnet = [i for i in items if sweeps.KINDS.get(i["label"]) in ("field", "vector", "theta_phi")]
         if SIM or not any(no_limits(i["cfg"]) for i in magnet):
             return ""
-        return "\n\n⚠ EKSEN SINIRI TANIMLI DEĞİL (Mıknatıs sekmesi)! Yanlış yazılmış bir alan değeri mıknatısa gider."
+        return f"\n\nℹ {HW_LIMITS_TEXT}"
 
     def open_last_folder(self):
         if self.last_path:

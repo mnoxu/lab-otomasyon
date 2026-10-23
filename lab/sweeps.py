@@ -9,7 +9,8 @@ from datetime import datetime
 
 import numpy as np
 
-from .attodry import AXIS_TO_ID, START_FUNC
+from .attodry import (AXIS_TO_ID, START_FUNC, HW_AXIS_MAX_OE, HW_VECTOR_MAX_OE, RAMP_OE_PER_S, QUENCH_K,
+                      MAGNET_TRIP_K)
 from .vna import TRACE_DEFINITIONS, TRACE_FORMAT_INFO, validate_traces
 from .analysis import find_resonance
 
@@ -175,6 +176,71 @@ def adaptive_points(found, fine_step):
 # Deney
 # ------------------------------------------------------------------
 
+# ------------------------------------------------------------------
+# Mıknatıs sınırları: preflight, set_axis, vector_sweep ve manuel alan HEPSİ check_target'ı kullanır.
+# ------------------------------------------------------------------
+
+MULTI_AXIS_OE = 0.5        # bundan büyük alan 'sıfırdan farklı' sayılır (vektör kuralı için)
+
+
+def axis_limit(cfg, axis):
+    """Etkin eksen sınırı: donanım sınırı, kullanıcı daha küçüğünü verdiyse o. None / eksik eksen = donanım."""
+    user = (cfg.axis_hard_limit_oe or {}).get(axis)
+    return HW_AXIS_MAX_OE[axis] if user is None else min(float(user), HW_AXIS_MAX_OE[axis])
+
+
+def vector_limit(cfg):
+    """Etkin toplam |B| sınırı (sadece birden fazla eksen sıfırdan farklıyken uygulanır)."""
+    user = cfg.total_field_limit_oe
+    return HW_VECTOR_MAX_OE if user is None else min(float(user), HW_VECTOR_MAX_OE)
+
+
+def check_limits(cfg):
+    """Kullanıcının sınır ayarları donanım sınırlarını aşamaz (aşarsa ayar hatalı demektir)."""
+    limits = cfg.axis_hard_limit_oe if cfg.axis_hard_limit_oe is not None else {}
+    if not isinstance(limits, dict) or set(limits) - set("XYZ"):
+        raise ValueError("Eksen sınırları {'X': ..., 'Y': ..., 'Z': ...} biçiminde olmalı.")
+    for axis, value in limits.items():
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value) or value < 0:
+            raise ValueError(f"Eksen sınırı {axis}: {value!r} geçersiz (0 ya da pozitif sayı, ya da None).")
+        if value > HW_AXIS_MAX_OE[axis]:
+            raise ValueError(f"Eksen sınırı {axis} = {value:g} Oe, donanım sınırından ({HW_AXIS_MAX_OE[axis]:g} Oe) "
+                             "büyük olamaz. Boş (None) bırakırsan donanım sınırı geçerli olur.")
+    total = cfg.total_field_limit_oe
+    if total is not None and total > HW_VECTOR_MAX_OE:
+        raise ValueError(f"Toplam |B| sınırı {total:g} Oe, donanımın vektör sınırından ({HW_VECTOR_MAX_OE:g} Oe = 1 T) "
+                         "büyük olamaz. (Z tek başına 9 T'ye çıkabilir; bu sınır sadece vektör alanda uygulanır.)")
+    if cfg.magnet_temp_max_k is not None and cfg.magnet_temp_max_k >= QUENCH_K:
+        raise ValueError(f"Mıknatıs maks. sıcaklık {cfg.magnet_temp_max_k:g} K, quench sıcaklığından ({QUENCH_K:g} K) "
+                         "küçük olmalı.")
+
+
+def check_target(cfg, xyz):
+    """Bir (Bx, By, Bz) hedefi (Oe) güvenli mi? Değilse hangi kuralın aşıldığını söyleyen ValueError.
+    - Her eksen: |v| <= donanım sınırı ve kullanıcının eksen sınırı.
+    - Birden fazla eksen sıfırdan farklıysa: |B| <= 1 T ve kullanıcının Toplam |B| sınırı.
+    - Tek eksenli hedefe Toplam |B| sınırı UYGULANMAZ (Z tek başına 9 T'ye çıkabilir)."""
+    for axis, v in zip("XYZ", xyz):
+        limit = axis_limit(cfg, axis)
+        if abs(v) > limit + 1e-9:
+            who = "donanım" if limit == HW_AXIS_MAX_OE[axis] else "kullanıcı"
+            raise ValueError(f"{axis} = {v:.3f} Oe, {axis} ekseni sınırını ({limit:g} Oe, {who}) aşıyor.")
+    if sum(abs(v) > MULTI_AXIS_OE for v in xyz) > 1:
+        b = float(np.sqrt(sum(v * v for v in xyz)))
+        limit = vector_limit(cfg)
+        if b > limit + 1e-9:
+            who = "donanım: vektör alan en fazla 1 T" if limit == HW_VECTOR_MAX_OE else "kullanıcı: Toplam |B| sınırı"
+            raise ValueError(f"Vektör hedef (Bx, By, Bz) = ({xyz[0]:.1f}, {xyz[1]:.1f}, {xyz[2]:.1f}) Oe: "
+                             f"|B| = {b:.1f} Oe, birden fazla eksen açıkken sınır {limit:g} Oe ({who}).")
+
+
+def ramp_timeout_s(cfg, start_oe, target_oe):
+    """Alanın hedefe oturması için en uzun süre: zaman aşımı + rampa süresi x 1.5."""
+    return cfg.field_timeout_s + abs(float(target_oe) - float(start_oe)) / RAMP_OE_PER_S * 1.5
+
+
 class Experiment:
 
     def __init__(self, cfg, atto, vna, on_point=None, on_step=None):
@@ -182,6 +248,7 @@ class Experiment:
         self.on_point = on_point or (lambda info: None)
         self.on_step = on_step or (lambda name, detail: None)
         self.closing = False           # cleanup() içindeyken bütün adımlar "Güvenli kapanış" görünür
+        self.field_targets = None      # mıknatısa gönderilen son hedefler (vektör kuralı için), ilk kullanımda okunur
 
     def step(self, name, detail=""):
         if self.closing and name != "Güvenli kapanış":
@@ -226,6 +293,9 @@ class Experiment:
         c = self.cfg
         if np.isnan(current):
             return
+        if current > MAGNET_TRIP_K:      # ayardan bağımsız son emniyet
+            raise RuntimeError(f"Mıknatıs sıcaklığı {current:.3f} K > {MAGNET_TRIP_K:g} K (quench {QUENCH_K:g} K'den "
+                               "önce son emniyet). Deney durduruldu.")
         if c.magnet_temp_max_k is not None and current > c.magnet_temp_max_k:
             raise RuntimeError(f"Magnet temperature {current:.3f} K exceeds limit {c.magnet_temp_max_k:.3f} K.")
         if (c.magnet_temp_max_rise_k is not None and not np.isnan(baseline)
@@ -309,23 +379,70 @@ class Experiment:
 
     # ---- mıknatıs ----
 
+    def current_targets(self):
+        """Mıknatıstaki X/Y/Z hedefleri (Oe): bu deneyin gönderdikleri, ilk seferde attoDRY'den okunur."""
+        if self.field_targets is None:
+            self.atto.request_fields()
+            time.sleep(0.5)
+            known = self.atto.targets()
+            targets = {}
+            for axis in "XYZ":
+                value = known.get(f"{axis} alan hedefi (Oe)")
+                if value is None:
+                    value = self.atto.read_field_oe(axis)
+                if value is None:
+                    raise RuntimeError(f"{axis} ekseninin şu anki alan hedefi okunamadı; vektör sınırı kontrol "
+                                       "edilemediği için alan gönderilmedi.")
+                targets[axis] = float(value)
+            self.field_targets = targets
+        return dict(self.field_targets)
+
     def set_axis(self, axis, target_oe):
-        limit = self.cfg.axis_hard_limit_oe.get(axis)
-        if limit is not None and abs(target_oe) > limit:
-            raise RuntimeError(f"{axis} target {target_oe} Oe exceeds configured hard limit {limit} Oe.")
+        """Tek ekseni değiştirir; diğer eksenlerin o anki hedefleriyle birlikte check_target'tan geçmeli.
+        Sıfıra indirmek her zaman serbest (güvenli kapanış hiçbir zaman engellenmesin)."""
+        target_oe = float(target_oe)
+        if target_oe != 0.0:
+            xyz = self.current_targets()
+            xyz[axis] = target_oe
+            check_target(self.cfg, tuple(xyz[a] for a in "XYZ"))
+        else:
+            try:                       # sonraki hedeflerin kontrolü bu sıfırı bilsin (eski okuma kalmasın)
+                self.current_targets()
+            except Exception as error:
+                print("Alan hedefleri okunamadı (sıfırlama yine gönderiliyor):", error)
         self.atto.set_field_oe(axis, target_oe)
+        if self.field_targets is not None:
+            self.field_targets[axis] = target_oe
+
+    def set_xyz(self, xyz):
+        """Üç ekseni birden: önce hedefin tamamı kontrol edilir, sonra küçülen eksenler önce gönderilir
+        (ara durumlarda da |B| sınırı aşılmasın, ör. φ 90° -> 80° geçişi)."""
+        check_target(self.cfg, tuple(xyz))
+        old = self.current_targets()
+        new = dict(zip("XYZ", (float(v) for v in xyz)))
+        for axis in sorted("XYZ", key=lambda a: abs(new[a]) >= abs(old[a])):
+            self.set_axis(axis, new[axis])
 
     def wait_axis_stable(self, axis, target_oe):
+        """Alan hedefe oturana kadar bekler. Süre sınırı = zaman aşımı + rampa süresi x 1.5 (9 T -> 0 ~ 40 dk).
+        Beklerken (güvenli kapanış dışında) mıknatıs sıcaklığına da bakar: rampa uzun sürebilir."""
         c = self.cfg
-        hits, start = 0, time.monotonic()
+        hits, start, limit, guard_at = 0, time.monotonic(), c.field_timeout_s, 0.0
+        first = True
         while True:
-            if time.monotonic() - start > c.field_timeout_s:
-                raise TimeoutError(f"{axis} did not reach {target_oe} Oe within {c.field_timeout_s} s.")
+            if time.monotonic() - start > limit:
+                raise TimeoutError(f"{axis} alanı {limit:.0f} s içinde {target_oe:g} Oe hedefine oturmadı "
+                                   f"(rampa ~{RAMP_OE_PER_S:g} Oe/s).")
+            if not self.closing and time.monotonic() - guard_at > 10:
+                guard_at = time.monotonic()
+                self.magnet_guard(self.magnet_temp(self.atto.snap()), float("nan"))
             actual = self.atto.read_field_oe(axis)
             if actual is None:
                 print(f"{axis}: field read timeout")
                 sleep(c.field_poll_s)
                 continue
+            if first:
+                first, limit = False, ramp_timeout_s(c, actual, target_oe)
             error = actual - target_oe
             hits = hits + 1 if abs(error) <= c.field_tol_oe else 0
             self.step("Alan", f"{axis} {actual:+.2f} → {target_oe:+.2f} Oe | stable {hits}/{c.field_stable_hits}")
@@ -502,12 +619,7 @@ class Experiment:
         targets = []
         for b, theta, phi, _ in points:
             xyz = spherical_to_cartesian_oe(b, theta, phi)
-            if c.total_field_limit_oe is not None and b > c.total_field_limit_oe:
-                raise RuntimeError(f"|B|={b:.3f} Oe exceeds total-field limit {c.total_field_limit_oe} Oe.")
-            for axis, v in zip("XYZ", xyz):
-                limit = c.axis_hard_limit_oe.get(axis)
-                if limit is not None and abs(v) > limit:
-                    raise RuntimeError(f"{axis} target {v:.3f} Oe exceeds hard limit {limit} Oe.")
+            check_target(c, xyz)
             targets.append(xyz)
         print("All vector targets passed software limits. ✅")
 
@@ -532,8 +644,7 @@ class Experiment:
                 print(f"\n{'=' * 78}\nVECTOR POINT {index}/{len(points)} | |B| = {b:.3f} Oe | "
                       f"theta = {theta:.3f} | phi = {phi:.3f}\n{'=' * 78}")
                 self.snapshot(c.target_temp_k, baseline)
-                for axis, v in zip("XYZ", xyz):
-                    self.set_axis(axis, v)
+                self.set_xyz(xyz)
                 for axis, v in zip("XYZ", xyz):
                     self.wait_axis_stable(axis, v)
                 self.settle(c.field_settle_s)
@@ -644,18 +755,7 @@ def preflight(cfg, kind):
     name = os.path.basename(c.data_file.strip())
     if re.search(r'[<>:"|?*]', name):
         raise ValueError(f"Dosya adında kullanılamayan karakter var: {name!r}")
-    limits =c.axis_hard_limit_oe if c.axis_hard_limit_oe is not None else {}
-    if not isinstance(limits, dict):
-        raise ValueError("Eksen sınırları {'X': ..., 'Y': ..., 'Z': ...} biçiminde olmalı.")
-
-    def check_xyz(xyz):
-        b = float(np.sqrt(sum(v * v for v in xyz)))
-        if c.total_field_limit_oe is not None and b > c.total_field_limit_oe + 1e-9:
-            raise ValueError(f"|B| = {b:.3f} Oe, Toplam |B| sınırı {c.total_field_limit_oe} Oe'yi aşıyor.")
-        for axis, v in zip("XYZ", xyz):
-            limit = limits.get(axis)
-            if limit is not None and abs(v) > limit + 1e-9:
-                raise ValueError(f"{axis} = {v:.3f} Oe, eksen sınırı {limit} Oe'yi aşıyor.")
+    check_limits(c)                # kullanıcı sınırları donanım sınırlarından büyük olamaz
 
     n = count_points(c, kind)
     if n == 0:
@@ -671,7 +771,7 @@ def preflight(cfg, kind):
                     raise ValueError(f"Adaptive ince adım ({c.adaptive_fine_step_oe:g} Oe) kaba adımdan "
                                      f"({abs(step):g} Oe, {axis} ekseni) küçük olmalı.")
             for v in build_points(c.field_segments_oe.get(axis, [])):
-                check_xyz(tuple(v if a == axis else 0.0 for a in "XYZ"))
+                check_target(c, tuple(v if a == axis else 0.0 for a in "XYZ"))
     elif kind in ("vector", "theta_phi"):
         if kind == "vector":
             if min(c.b_start_oe, c.b_stop_oe) < 0:
@@ -687,7 +787,7 @@ def preflight(cfg, kind):
         if not all(0.0 <= th <= 180.0 for th in thetas):
             raise ValueError("θ 0–180° aralığında olmalı.")
         for target in targets:
-            check_xyz(spherical_to_cartesian_oe(*target))
+            check_target(c, spherical_to_cartesian_oe(*target))
     elif kind == "power":
         top = max(build_points([(c.power_start_dbm, c.power_stop_dbm, c.power_step_db)]))
         if top > c.max_source_power_dbm + 1e-12:
@@ -771,7 +871,7 @@ POINT_OVERHEAD_S = 3.0   # ponytail: kaba sabit (VISA aktarımı, durum okuma); 
 
 
 def estimate_s(cfg, kind):
-    """En az süre (s). Alan rampası ve sıcaklığın oturma süresi bilinmediği için gerçek süre daha uzun olur."""
+    """En az süre (s), alan rampası dahil. Sıcaklığın oturma süresi bilinmediği için gerçek süre daha uzun olur."""
     c = cfg
     sweep = c.points / max(c.ifbw_hz, 1e-9) * 1.15 * (c.averaging_count if c.averaging_on else 1)
     per_point = sweep + POINT_OVERHEAD_S
@@ -781,7 +881,30 @@ def estimate_s(cfg, kind):
         per_point += c.power_settle_s
     else:
         per_point += c.temp_stable_hits * c.temp_poll_s + c.temp_thermal_lag_s
-    return count_points(cfg, kind) * per_point
+    return count_points(cfg, kind) * per_point + ramp_s(cfg, kind)
+
+
+def ramp_s(cfg, kind):
+    """Alan rampası süresi (s): 0'dan başlayıp noktaları sırayla gezip 0'a dönüş, ~RAMP_OE_PER_S ile.
+    Vektörde eksenler aynı anda rampalanır: her adımda en çok değişen eksen belirler. Adaptive noktalar hariç."""
+    c = cfg
+    if kind == "field":
+        total = 0.0
+        for axis in c.axis_order:
+            path = [0.0, *build_points(c.field_segments_oe.get(axis, [])), 0.0]
+            total += sum(abs(b - a) for a, b in zip(path, path[1:]))
+        return total / RAMP_OE_PER_S
+    if kind in ("vector", "theta_phi"):
+        if kind == "vector":
+            pts = [(b, c.theta_deg, c.phi_deg) for b in build_points([(c.b_start_oe, c.b_stop_oe, c.b_step_oe)])]
+        else:
+            pts = [(c.tp_b_oe, th, ph) for th in build_points([(c.theta_start_deg, c.theta_stop_deg, c.theta_step_deg)])
+                   for ph in build_points([(c.phi_start_deg, c.phi_stop_deg, c.phi_step_deg)])]
+        path = [(0.0, 0.0, 0.0), *(spherical_to_cartesian_oe(*p) for p in pts)]
+        if c.return_field_to_zero:
+            path.append((0.0, 0.0, 0.0))
+        return sum(max(abs(q - p) for p, q in zip(a, b)) for a, b in zip(path, path[1:])) / RAMP_OE_PER_S
+    return 0.0
 
 
 FIXED_COLS = {"field": 7, "vector": 16, "theta_phi": 16, "power": 7, "temperature": 5}

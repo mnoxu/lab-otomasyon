@@ -197,7 +197,7 @@ def test_steps_and_checks(tmp):
     import time
     time.sleep(0.6)
     warned = {name for level, name, _ in run_checks(Config(output_dir=tmp), atto, vna) if level == "warn"}
-    assert warned == {"VNA RF çıkışı", "Mıknatıs alanı", "Eksen sınırları"}, warned
+    assert warned == {"VNA RF çıkışı", "Mıknatıs alanı"}, warned      # sınır yoksa donanım sınırı: uyarı değil
 
     sweeps.run_step("Alanı sıfırla", None, cfg, atto, vna)
     assert all(abs(h) < 1.5 for h in atto.H.values())
@@ -360,6 +360,47 @@ def test_version_check(tmp):
     print("OK version check")
 
 
+def test_magnet_limits(tmp):
+    """9-1-1 T donanım sınırları: tek eksen X/Y 1 T, Z 9 T; vektörde |B| 1 T. Kullanıcı sınırı ancak daha küçük."""
+    import time
+    from lab.attodry import MAGNET_TRIP_K
+    ct, pf = sweeps.check_target, sweeps.preflight
+    ct(Config(), (0, 0, 90000))                                       # Z tek başına 9 T
+    ct(Config(total_field_limit_oe=500), (0, 0, 1000))                # tek eksene toplam sınır uygulanmaz
+    ct(Config(), (0.3, 0, 90000))                                     # 0.5 Oe altı 'sıfır' sayılır
+    raises(ct, Config(), (0, 0, 90001), text="donanım")
+    raises(ct, Config(), (10001, 0, 0), text="X ekseni")
+    raises(ct, Config(), (0, 6000, 9000), text="vektör alan en fazla 1 T")
+    raises(ct, Config(total_field_limit_oe=400), (300, 0, 300), text="Toplam |B|")
+    raises(ct, Config(axis_hard_limit_oe={"X": 500}), (600, 0, 0), text="kullanıcı")    # eksik eksen = donanım
+    ct(Config(axis_hard_limit_oe={"X": 500}), (0, 0, 50000))
+    raises(pf, Config(axis_hard_limit_oe={"X": 20000, "Y": None, "Z": None}), "field", text="donanım sınırından")
+    raises(pf, Config(total_field_limit_oe=20000), "field", text="vektör sınırından")
+    raises(pf, Config(magnet_temp_max_k=8.0), "field", text="quench")
+    raises(pf, Config(field_segments_oe={"X": [], "Y": [], "Z": [(0, 95000, 5000)]}), "field", text="Z ekseni")
+    raises(pf, Config(tp_b_oe=12000), "theta_phi", text="vektör")
+    # süre tahmini rampayı içerir: 0 -> 400 -> 0 Oe = 800 Oe / 40 Oe/s = 20 s
+    seg = Config(field_segments_oe={"X": [], "Y": [], "Z": [(0, 400, 400)]})
+    assert abs(sweeps.ramp_s(seg, "field") - 20) < 1e-9, sweeps.ramp_s(seg, "field")
+
+    cfg, atto, vna = make(tmp, field_timeout_s=1.0)
+    exp = sweeps.Experiment(cfg, atto, vna)
+    exp.set_axis("Z", 9000)
+    raises(exp.set_axis, "X", 5000, text="vektör alan")            # diğer eksenin hedefiyle birlikte kontrol
+    exp.set_axis("Z", 0)                                            # sıfıra indirmek her zaman serbest
+    # zaman aşımına rampa payı eklenir: 1 s zaman aşımı + 120 Oe / 40 Oe/s x 1.5 = 5.5 s
+    atto.H_target[0] = atto.H[0] = 0.0
+    exp.set_axis("Z", 120)                                          # 120 Oe / 40 Oe/s = 3 s > 1 s zaman aşımı
+    start = time.monotonic()
+    exp.wait_axis_stable("Z", 120)
+    assert time.monotonic() - start > 2.5
+    exp.set_xyz((0, 0, 0))
+    exp.wait_axis_stable("Z", 0)
+    raises(exp.magnet_guard, MAGNET_TRIP_K + 0.1, float("nan"), text="son emniyet")   # ayar None olsa bile
+    exp.magnet_guard(MAGNET_TRIP_K - 0.1, float("nan"))
+    print("OK magnet hardware limits")
+
+
 def main():
     assert sweeps.build_points([(0, 30, 10), (30, -10, -20)]) == [0, 10, 20, 30, 10, -10]
     assert sweeps.build_points([(5, 5, 0)]) == [5]
@@ -370,6 +411,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         test_human_errors(tmp)
+        test_magnet_limits(tmp)
         test_steps_and_checks(tmp)
         test_series(tmp)
         test_adaptive(tmp)
@@ -441,7 +483,7 @@ def main():
                               field_segments_oe={"X": [], "Y": [], "Z": [(0, 20, 10)]})
         steps = []
         sweeps.PAUSE.set()
-        threading.Timer(1.5, sweeps.PAUSE.clear).start()
+        threading.Timer(3.0, sweeps.PAUSE.clear).start()      # hazırlıktan (~2 s) sonra kalksın
         sweeps.run("field", cfg, atto, vna, on_step=lambda name, detail: steps.append(name))
         assert "Duraklatıldı" in steps and "VNA" in steps and steps[-1] == "Güvenli kapanış", set(steps)
         assert len(rows(os.path.join(tmp, "pause.txt"))) == 1 + 3 * cfg.points

@@ -69,9 +69,13 @@ attoDRY `192.168.1.1`, VNA `10.1.13.62`. Adresler değişirse kodu değil, GUI'd
 1. **Bağlan**'a bas. Bağlanmak hiçbir ayarı değiştirmez. **Ana Sayfa**'daki sıcaklıkların ve Bx/By/Bz'nin
    attoDRY ekranıyla aynı olduğunu kontrol et.
    Sonra **Manuel → Cihaz testini çalıştır**: her satır ✅ olmalı; ⚠/❌ varsa yanında ne olduğu yazar.
-2. **Ayarlar → Mıknatıs** sekmesinde **Eksen sınırları (Oe)**'yi doldur, ör.
-   `{'X': 500, 'Y': 500, 'Z': 1000}`. İstersen **Toplam |B| sınırı (Oe)** da gir. Bu sınırları aşan hiçbir
-   komut (deney ya da manuel) mıknatısa gitmez.
+2. **Mıknatıs sınırları.** Donanım sınırları (9-1-1 T mıknatıs) koda gömülü ve **her zaman** uygulanır:
+   tek eksen X/Y en fazla **1 T** (10000 Oe), Z en fazla **9 T** (90000 Oe); birden fazla eksen sıfırdan farklıysa
+   (vektör alan) toplam |B| en fazla **1 T**. İstersen **Ayarlar → Mıknatıs**'ta daha küçük sınırlar ver, ör.
+   `{'X': 500, 'Y': 500, 'Z': 1000}` ve **Toplam |B| sınırı (Oe)**. None / yazılmayan eksen = donanım sınırı.
+   Donanımdan büyük sınır yazılamaz. Toplam |B| sınırı tek eksenli hedefe uygulanmaz (Z tek başına 9 T'ye çıkabilir).
+   Bu sınırları aşan hiçbir komut (deney ya da manuel) mıknatısa gitmez; tek ekseni değiştirirken diğer eksenlerin
+   o anki hedefleri de hesaba katılır.
 3. **Manuel** sekmesi (komutlar onay sorar):
    - Bz = `10` → **Alanı uygula**. Bz göstergesinin 10 Oe'ye gittiğini izle.
    - **Bütün eksenleri sıfırla**. Üçünün de 0'a döndüğünü gör.
@@ -214,7 +218,7 @@ tarama değişkenidir (ör. Bz). Lejantta değişen ayarlar yazar (ör. `Hedef s
 ## 8. Manuel sekmesi (deney yokken)
 
 - **Cihaz testi:** hiçbir ayarı değiştirmeden kontrol eder — attoDRY durumu, hata kodu, quench, sıcaklıklar,
-  alan okuması, eksen sınırları tanımlı mı; VNA kimliği, hata kuyruğu, RF, kaynak gücü; kayıt klasörüne
+  alan okuması, etkin mıknatıs sınırları (mıknatıs sıcaklığının yanında acil durdurma ve quench eşikleri); VNA kimliği, hata kuyruğu, RF, kaynak gücü; kayıt klasörüne
   yazılabiliyor mu ve boş yer. Her laboratuvar gününün başında bir kez çalıştır.
   (Tek yan etki: VNA hata kuyruğu okunurken boşalır; okunan hatalar listede yazar.)
 - **Sample sıcaklığı:** hedef K → setpoint yazılır ve kontrol başlar. Oturmasını beklemez.
@@ -304,7 +308,7 @@ Her START'ta ayarlar `last_config.json`'a da yazılır; GUI açılışta bunlar�
 | Bağlantı hatası | Ağ kablosu / IP. Notebook'lar bu bilgisayardan bağlanabiliyor mu? Notebook'lar şu an açık ve bağlı mı (kapat)? Adresler: **Bağlantı / Çıktı** sekmesi. |
 | "Veri dosyası zaten var" | **Dosya adı**'ı boş bırak (otomatik ad) ya da başka ad ver. |
 | "Sample temperature outside allowed range" | Sıcaklık hedefte değil. `SET_AND_WAIT` kullan ya da önce Manuel kontrolden sıcaklığa git. |
-| "exceeds hard limit" | Hedef, **Eksen sınırları (Oe)** / **Toplam |B| sınırı (Oe)** sınırını aşıyor. Bilerek yapıyorsan sınırı büyüt. |
+| "… ekseni sınırını aşıyor" / "Vektör hedef … sınır" | Hedef bir sınırı aşıyor; mesaj hangisi olduğunu söyler (donanım ya da kullanıcı). Kullanıcı sınırıysa büyütebilirsin, donanım sınırı değişmez. |
 | Alan oturmuyor (timeout) | **Alan toleransı** çok küçük ya da **Zaman aşımı** kısa olabilir. attoDRY ekranını kontrol et. |
 | RF ışığı kırmızı | RF durumu okunamadı. VNA ön panelini kontrol et; gerekirse **Bağlantıyı kes** → **Bağlan**. |
 | Ayar kutusu değeri kendi değişti | Değer izin verilen aralık dışındaydı, sınıra çekildi; log'da UYARI yazar. |
@@ -347,7 +351,11 @@ LabVIEW tarafı bu notu okumaz; onlara VNA ekranındaki **KULLANIMDA** satırın
 
 ## 13. Güvenlik kuralları — özet
 
-- Gerçek cihazda ilk iş **eksen sınırlarını** gir (**Eksen sınırları (Oe)**).
+- **Mıknatıs donanım sınırları her zaman korunur** (X/Y 1 T, Z 9 T, vektör 1 T); istersen Ayarlar → Mıknatıs'ta
+  daha küçük sınır ver.
+- **Mıknatıs sıcaklığı 7.0 K'yi geçerse** deney her durumda durur (quench ~7.9 K). **Mıknatıs maks. sıcaklık**
+  ayarı bundan küçük olmalı. Alan rampası sırasında da 10 s'de bir bakılır.
+- **Alan rampası** ~40 Oe/s: bekleme süresi otomatik uzar (9 T'den sıfıra ~40 dk; zaman aşımı = ayar + rampa x 1.5).
 - **ARM** her başlatmadan sonra kendiliğinden kalkar — her deney bilinçli olarak başlatılır.
 - Deney nasıl biterse bitsin (normal / hata / ABORT): **RF kapanır**; mıknatıs 0 Oe'ye iner
   (Field her zaman; Vector ve Theta-Phi'de **Bitince alanı sıfırla** açıksa — varsayılan açık).
@@ -383,7 +391,7 @@ LabVIEW tarafı bu notu okumaz; onlara VNA ekranındaki **KULLANIMDA** satırın
 - **Sıcaklık modu** açılır liste (SET_AND_WAIT / CHECK_ONLY).
 
 **Ön izleme** (Deney sekmesi, sağda): `312 nokta · en az ≈ 2 sa 40 dk · ~45 MB · dosya adı`.
-Süre **en az** süredir: alan rampası ve sıcaklığın oturması bilinmediği için gerçek süre daha uzun olur.
+Süre **en az** süredir: alan rampası (~40 Oe/s) dahildir, ama sıcaklığın oturması bilinmediği için gerçek süre daha uzun olabilir.
 Kuyruk sekmesinde de bekleyen işlerin toplam süresi ve tahmini bitiş saati yazar.
 
 **Numune / Operatör / Not** (formun üstünde): `_config.json`'a ve deney log'una yazılır; numune adı

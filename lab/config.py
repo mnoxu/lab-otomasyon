@@ -256,12 +256,17 @@ HELP = {
     "field_stable_hits": "Alanın oturdu sayılması için art arda kaç okumanın tolerans içinde olması gerektiği.",
     "field_poll_s": "Alan beklerken kaç saniyede bir okunacağı.",
     "field_settle_s": "Alan oturduktan sonra ölçümden önce ek bekleme.",
-    "field_timeout_s": "Alan bu sürede hedefe oturmazsa deney hata verip durur.",
-    "axis_hard_limit_oe": "Eksen başına mutlak alan sınırı, ör. {'X': 5000, 'Y': 5000, 'Z': 10000}. "
-                          "None = sınır yok. Bütün deneyler ve manuel kontrol bu sınırı aşan hedefi reddeder. "
-                          "GERÇEK CİHAZDA İLK İŞ BUNU DOLDUR.",
-    "total_field_limit_oe": "Vektör alanın toplam büyüklüğü |B| için üst sınır. None = sınır yok.",
-    "magnet_temp_max_k": "Mıknatıs sıcaklığı bunu aşarsa deney durur. None = kontrol yok.",
+    "field_timeout_s": "Alan bu sürede hedefe oturmazsa deney hata verip durur. Rampa süresi (~40 Oe/s, x1.5) "
+                       "otomatik eklenir: 9 T'den sıfıra dönüş ~40 dk sürebilir.",
+    "axis_hard_limit_oe": "Eksen başına mutlak alan sınırı, ör. {'X': 5000, 'Y': 5000, 'Z': 20000}. "
+                          "Donanım sınırları HER ZAMAN uygulanır (X/Y 10000 Oe = 1 T, Z 90000 Oe = 9 T); burası ancak "
+                          "daha küçük bir sınır koyar. None ya da yazılmayan eksen = donanım sınırı. "
+                          "Bütün deneyler ve manuel kontrol sınırı aşan hedefi reddeder.",
+    "total_field_limit_oe": "Birden fazla eksen sıfırdan farklıyken (vektör alan) toplam |B| için üst sınır; donanım "
+                            "sınırı 10000 Oe (1 T), burası ancak daha küçük olabilir. None = donanım sınırı. "
+                            "TEK EKSENLİ hedefe uygulanmaz: Z tek başına 9 T'ye çıkabilir.",
+    "magnet_temp_max_k": "Mıknatıs sıcaklığı bunu aşarsa deney durur; quench sıcaklığından (7.9 K) küçük olmalı. "
+                         "None olsa bile 7.0 K'nin üstünde deney her zaman durur.",
     "magnet_temp_max_rise_k": "Mıknatıs sıcaklığı deney başına göre bu kadar artarsa deney durur. None = kontrol yok.",
     # Field
     "axis_order": "Hangi eksenlerin hangi sırayla taranacağı, ör. ['Z'] ya da ['Z', 'X']. "
@@ -355,7 +360,7 @@ def check_types(cfg):
     defaults = Config()
     for f in fields(Config):
         value, default = getattr(cfg, f.name), getattr(defaults, f.name)
-        if f.name == "axis_hard_limit_oe" and value is None:      # eski json'larda None = sınır yok
+        if f.name == "axis_hard_limit_oe" and value is None:      # eski json'larda None = donanım sınırı
             ok = True
         elif f.type in (object, "object"):
             ok = value is None or (isinstance(value, (int, float)) and not isinstance(value, bool))
