@@ -280,8 +280,6 @@ HELP = {
                          "None olsa bile 7.0 K'nin üstünde deney her zaman durur.",
     "magnet_temp_max_rise_k": "Mıknatıs sıcaklığı deney başına göre bu kadar artarsa deney durur. None = kontrol yok.",
     # Field
-    "axis_order": "Hangi eksenlerin hangi sırayla taranacağı, ör. ['Z'] ya da ['Z', 'X']. "
-                  "Bir eksen taranırken diğer ikisi 0 Oe'de tutulur.",
     "field_segments_oe": "Tablodaki her satır bir tarama parçası: eksen, başla, bitir (dahil), adım. "
                          "Azalan parça için adımı negatif ver, ör. 100 → -100, adım -20. "
                          "Eksenler tablodaki sırayla taranır; bir eksen taranırken diğer ikisi 0 Oe'de tutulur.",
@@ -315,8 +313,6 @@ HELP = {
     "temp_stop_k": "Taramanın son sıcaklığı (dahil).",
     "temp_step_k": "Sıcaklık adımı. Soğutarak (yüksekten alçağa) taramak için negatif ver, ör. 10 → 2 K, adım -0.5. "
                    "Tek sıcaklık için başlangıç = bitiş.",
-    "temperature_points_k": "Sırayla gidilecek sıcaklıklar. Virgülle: 1.65, 2, 3, 5 — ya da aralık "
-                            "başla:bitir:adım: 1.65:17:0.3 — ya da karışık: 1.65:3:0.5, 5, 10.",
     "return_to_start_temp": "Açıksa tarama bitince sample Dönüş sıcaklığına geri götürülür.",
     "return_temp_k": "Tarama bitince dönülecek sıcaklık.",
     "rf_off_before_return": "Açıksa geri dönüşten önce RF kapatılır.",

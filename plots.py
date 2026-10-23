@@ -178,7 +178,7 @@ class SweepPlots(QtWidgets.QWidget):
         if not (f[0] <= self.cursor.value() <= f[-1]):
             self.cursor.setValue(float((f[0] + f[-1]) / 2))
         self.p_trace.addItem(self.cursor)
-        self.p_trace.setTitle(f"{name} — {sel['x_label']} = {sel['x']:.4g}  (nokta {sel['index']}/{sel['total']})")
+        self.p_trace.setTitle(f"{name} | {sel['x_label']} = {sel['x']:.4g}  (nokta {sel['index']}/{sel['total']})")
         self.p_trace.setLabel("left", unit)
 
         # Harita
@@ -208,7 +208,7 @@ class SweepPlots(QtWidgets.QWidget):
         finite = img[np.isfinite(img)]
         if finite.size:
             self.cbar.setLevels((float(finite.min()), float(finite.max())))
-        self.p_map.setTitle(f"Harita — {name} ({unit})")
+        self.p_map.setTitle(f"Harita: {name} ({unit})")
 
         # Rezonans
         if self.res_mode.currentText() == "kapalı":
@@ -412,13 +412,14 @@ class SeriesSummary(QtWidgets.QDialog):
         refresh = QtWidgets.QPushButton("↻ Yenile")
         refresh.setToolTip("Klasörü yeniden tarar (ölçüm sürerken yeni biten işler için).")
         refresh.clicked.connect(self.scan)
-        for widget in (pick, refresh, self.folder_label, QtWidgets.QLabel("Seri:"), self.series_combo,
+        series_title = QtWidgets.QLabel("Seri:")
+        for widget in (pick, refresh, self.folder_label, series_title, self.series_combo,
                        QtWidgets.QLabel("Trace:"), self.trace_combo, QtWidgets.QLabel("Rezonans:"),
                        self.mode_combo, self.y_combo, export):
             bar.addWidget(widget)
         bar.insertStretch(3, 1)
-        if entries is not None:
-            for widget in (pick, refresh, self.folder_label):
+        if entries is not None:       # karşılaştırma: klasör ve seri seçimi yok
+            for widget in (pick, refresh, self.folder_label, series_title, self.series_combo):
                 widget.hide()
         v.addLayout(bar)
         self.plot = pg.PlotWidget()
@@ -484,7 +485,8 @@ class SeriesSummary(QtWidgets.QDialog):
         if good:
             self.plot.setLabel("bottom", " / ".join(dict.fromkeys(c["x_label"] for c in good)))
         self.plot.setLabel("left", self.y_combo.currentText())
-        self.plot.setTitle(f"{self.series_combo.currentText()} — {len(good)} ölçüm")
+        self.plot.setTitle(f"{self.series_combo.currentText() if self.fixed is None else 'Karşılaştırma'}: "
+                           f"{len(good)} ölçüm")
         bad = [c for c in self.curves if "error" in c]
         empty = [c for c in good if not len(c["x"])]
         notes = [f"{c['index']}. {os.path.basename(c['path'])}: {c['error']}" for c in bad]

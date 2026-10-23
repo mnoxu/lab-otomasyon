@@ -16,9 +16,9 @@ Field, Vector |B|, Theta-Phi, Power ve Temperature deneyleri, kuyruk, seriler, T
 
 `.bat` dosyaları önce `lab-otomasyon` conda ortamını arar (`lab\python_bul.bat`), yoksa PATH'teki Python'u kullanır.
 
-- `GUI_SIMULASYON.bat` — cihaz olmadan, sahte attoDRY + VNA ile.
-- `GUI.bat` — gerçek cihazlarla.
-- `python test_sim.py` — pencere açmadan simülasyon testleri. Değişiklikten sonra çalıştır.
+- `GUI_SIMULASYON.bat`: cihaz olmadan, sahte attoDRY + VNA ile.
+- `GUI.bat`: gerçek cihazlarla.
+- `python test_sim.py`: pencere açmadan simülasyon testleri. Değişiklikten sonra çalıştır.
 
 ## Yapı
 
@@ -46,8 +46,8 @@ Bilgisayardaki klasörde ayrıca (git'e girmez):
 
 ## Git ile çalışmak (tıklayarak)
 
-- **`GIT_GUNCELLE.bat`** — çalışmaya başlamadan önce: GitHub'daki en son hali indirir (diğerinin değişiklikleri).
-- **`GIT_GONDER.bat`** — iş bitince: testleri çalıştırır → ne değiştirdiğini sorar → commit atar →
+- **`GIT_GUNCELLE.bat`**: çalışmaya başlamadan önce: GitHub'daki en son hali indirir (diğerinin değişiklikleri).
+- **`GIT_GONDER.bat`**: iş bitince: testleri çalıştırır → ne değiştirdiğini sorar → commit atar →
   diğerinin değişikliklerini alır → GitHub'a gönderir. Testler geçmezse ya da gönderilecek dosyalarda
   Telegram token'ına benzeyen bir şey varsa **hiçbir şey göndermez**.
 - Program açılınca üst şeritte **sürüm durumu** yazar (güncel ✓ / ⬆ güncelleme var); `lab/surum.py`.

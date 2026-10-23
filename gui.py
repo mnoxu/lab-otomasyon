@@ -488,7 +488,7 @@ class TraceGrid(QtWidgets.QWidget):
     def on_toggle(self, *_):
         n = len(self.value())
         self.status.setText("Hiçbiri seçili değil → VNA'daki mevcut trace'ler okunur." if not n else
-                            f"<span style='color:#ff6b6b'>{n} seçili — en fazla 8!</span>" if n > 8 else
+                            f"<span style='color:#ff6b6b'>{n} seçili, en fazla 8!</span>" if n > 8 else
                             f"{n}/8 seçili → deney başında VNA'daki trace'ler silinip bunlar kurulur.")
         self.changed.emit()
 
@@ -582,7 +582,7 @@ def temp_color(T):
 
 
 def fmt_k(T):
-    return "—" if T is None or not np.isfinite(T) else f"{T:.3f} K"
+    return "-" if T is None or not np.isfinite(T) else f"{T:.3f} K"
 
 
 def scaled_painter(widget, width, height):
@@ -762,7 +762,7 @@ class FieldView(QtWidgets.QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(QtGui.QColor("#5d6670"))
             p.drawEllipse(self.C, 4, 4)
-            info = "|B| ≈ 0 Oe — alan yok"
+            info = "|B| ≈ 0 Oe (alan yok)"
         p.setPen(QtGui.QColor("#d6dde6"))
         p.setFont(QtGui.QFont("Consolas", 10))
         p.drawText(QtCore.QRectF(0, self.H - 28, self.W, 22), Qt.AlignCenter, info)
@@ -773,7 +773,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"GTU Lab Otomasyon — attoDRY2100 + E8364B {'[SİMÜLASYON]' if SIM else ''}")
+        self.setWindowTitle(f"GTU Lab Otomasyon | attoDRY2100 + E8364B {'[SİMÜLASYON]' if SIM else ''}")
         self.resize(1600, 950)
         self.setAttribute(Qt.WA_AlwaysShowToolTips)   # ipuçları pencere odakta değilken de çıksın
         self.bus = Bus()
@@ -826,6 +826,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.load_queue()
         if os.path.isdir(cfg.output_dir):
             self.viewer.start_dir = cfg.output_dir     # Veri sekmesi 'TXT aç' ölçüm klasöründe açılsın
+            try:      # 'Klasörü aç' / 'Veri sekmesinde aç' açılışta da çalışsın: klasördeki en yeni ölçüm
+                newest = next((e["path"] for e in gecmis.scan(cfg.output_dir) if e["exists"]), None)
+            except Exception as error:
+                newest = None
+                print("Son ölçüm bulunamadı:", error)
+            if newest:
+                self.set_last_path(newest)
 
         self.timer = QtCore.QTimer(self, interval=2000, timeout=self.poll)
         self.timer.start()
@@ -846,7 +853,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.version_timer = QtCore.QTimer(self, interval=3 * 3600 * 1000, timeout=self.check_version)
         self.version_timer.start()         # açık kalan program da 3 saatte bir bakar
         self.vna_baseline = None       # boşta izleme: VNA'nın bizim bildiğimiz son hali (None = yeniden al)
-        self.vna_last = None           # (son VNA okuması, saat) — Ana Sayfa VNA paneli
+        self.vna_last = None           # (son VNA okuması, saat): Ana Sayfa VNA paneli
         self.atto_baseline = None      # boşta izleme: attoDRY hedefleri (setpoint, alan hedefleri)
         self.atto_grace = 0.0          # kendi komutumuzdan sonra bu ana kadar dışarıdan değişiklik aranmaz
         self.notices = {}              # açık 'dışarıdan değişti' bildirimleri (cihaz -> pencere)
@@ -933,7 +940,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_pause.setToolTip("Mevcut nokta bitince bekler; alan/sıcaklık/RF yerinde kalır. Tekrar bas: devam.")
         self.btn_pause.toggled.connect(self.toggle_pause)
         self.btn_abort = QtWidgets.QPushButton("■  ABORT  (F12)", objectName="abort")
-        self.btn_abort.setToolTip("<p>Deneyi durdurur: mevcut bekleme biter bitmez güvenli kapanış — mıknatıs 0 Oe, "
+        self.btn_abort.setToolTip("<p>Deneyi durdurur: mevcut bekleme biter bitmez güvenli kapanış: mıknatıs 0 Oe, "
                                   "RF OFF. Kuyruk varsa o da durur. O ana kadarki veri dosyada kalır.<br>"
                                   "Kısayol: F12 (onay sormaz).</p>")
         self.btn_abort.clicked.connect(self.abort)
@@ -952,7 +959,7 @@ class MainWindow(QtWidgets.QMainWindow):
         v = QtWidgets.QVBoxLayout(frame)
         v.addWidget(QtWidgets.QLabel(title, objectName="cardtitle"))
         row_ = QtWidgets.QHBoxLayout()
-        value = QtWidgets.QLabel("—", objectName="big")
+        value = QtWidgets.QLabel("-", objectName="big")
         row_.addWidget(value)
         row_.addWidget(QtWidgets.QLabel(unit, objectName="caption"), 0, Qt.AlignBottom)
         row_.addStretch(1)
@@ -963,7 +970,7 @@ class MainWindow(QtWidgets.QMainWindow):
     @staticmethod
     def small(grid, row, col, caption, unit):
         grid.addWidget(QtWidgets.QLabel(caption, objectName="caption"), row, col)
-        value = QtWidgets.QLabel("—", objectName="small")
+        value = QtWidgets.QLabel("-", objectName="small")
         value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         grid.addWidget(value, row, col + 1)
         grid.addWidget(QtWidgets.QLabel(unit, objectName="caption"), row, col + 2)
@@ -1011,7 +1018,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_mute.hide()
         right.addWidget(self.alarm_text)
         right.addWidget(self.btn_mute)
-        self.v_command = QtWidgets.QLabel("Komut: —", objectName="caption")
+        self.v_command = QtWidgets.QLabel("Komut: -", objectName="caption")
         self.v_error = QtWidgets.QLabel("", objectName="caption", wordWrap=True)
         right.addWidget(self.v_command)
         right.addWidget(self.v_error)
@@ -1062,7 +1069,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.kind_stack.addWidget(sub)
             self.kind_pages[kind] = sub
         lv.addWidget(self.kind_box)
-        box = QtWidgets.QGroupBox("VNA (temel — diğerleri: Ayarlar → VNA)")
+        box = QtWidgets.QGroupBox("VNA (temel; diğerleri: Ayarlar → VNA)")
         form = QtWidgets.QFormLayout(box)
         for name in BASIC_VNA + ["selected_traces"]:
             self.add_field(form, name)
@@ -1439,14 +1446,8 @@ class MainWindow(QtWidgets.QMainWindow):
                     print(f"UYARI: {name}={value} izin verilen aralık/hassasiyet dışında, {widget.value()} yapıldı.")
             else:
                 widget.blockSignals(True)
-                try:
-                    text = sweeps.format_values(value) if name == "temperature_points_k" else None
-                except (TypeError, ValueError):
-                    text = None
-                if text is None:
-                    text = value if isinstance(value, str) else \
-                        str(value) if isinstance(value, (int, float)) else repr(value)
-                widget.setText(text)
+                widget.setText(value if isinstance(value, str) else
+                               str(value) if isinstance(value, (int, float)) else repr(value))
                 widget.blockSignals(False)
         self.field_changed(name)
 
@@ -1473,11 +1474,6 @@ class MainWindow(QtWidgets.QMainWindow):
             if isinstance(widget, QtWidgets.QAbstractSpinBox):
                 return type(default)(widget.value())
             text = shown.strip()
-            if name == "temperature_points_k":       # 1.65, 2, 3  ya da  1.65:17:0.3
-                values = sweeps.parse_values(text.strip("[]() "))
-                if not values:
-                    raise ValueError("en az bir sıcaklık gir")
-                return values
             if isinstance(default, str):
                 return text
             if isinstance(default, int):
@@ -1598,7 +1594,7 @@ class MainWindow(QtWidgets.QMainWindow):
             threading.Thread(target=self.watch_vna, args=(vna,), daemon=True).start()
             note = vna.read_note()
             if busy_reasons({"note": note}, self.vna_owner()):
-                print(f"ℹ VNA ekranında not var: \"{note}\" — başkası kullanıyor olabilir.")
+                print(f"ℹ VNA ekranında not var: \"{note}\", başkası kullanıyor olabilir.")
         if self.recover_after_connect:
             self.recover_after_connect = False
             if not error:
@@ -1721,7 +1717,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """Boştayken cihaz dışarıdan değişti: ekranda bekletmeyen bildirim + log + Telegram."""
         if device == "VNA":
             text = ("VNA'yı başka biri kullanmaya başladı (LabVIEW, ön panel ya da başka bir program). "
-                    "Bir deney başlatırsan onun ayarları silinir — önce sor.")
+                    "Bir deney başlatırsan onun ayarları silinir; önce sor.")
         else:
             text = ("attoDRY'de hedef dışarıdan değişti (WebApp, LabVIEW, notebook ya da başka bir bilgisayar). "
                     "Bu program bir şey göndermedi.")
@@ -1800,7 +1796,7 @@ class MainWindow(QtWidgets.QMainWindow):
             a = self.vna.actual or {}
             info = (f"Merkez {a['center_hz'] / 1e9:.6g} GHz · span {a['span_hz'] / 1e9:.6g} GHz · {a['points']} nokta"
                     f" · {self.vna.power_dbm:g} dBm\nTrace'ler: {', '.join(self.vna.traces)}" if a else "kuruluyor…")
-            show("🟢 Bizde — deney sürüyor", "#4fe3c1",
+            show("🟢 Bizde: deney sürüyor", "#4fe3c1",
                  info + (f"\nEkran notu: {self.vna.note}" if self.vna.note else ""))
             return
         if self.vna_last is None:
@@ -1971,7 +1967,7 @@ class MainWindow(QtWidgets.QMainWindow):
         sample, magnet = num("SampleTemperature"), num("MagnetTemperature")
         vti = atto.cached_vti()      # VTI status'ta yok; ayrı $remote_get ile gelir
         vti = num("Temperature_vti") if vti is None else vti
-        fmt = lambda x, p=4: "—" if x is None or np.isnan(x) else f"{x:.{p}f}"
+        fmt = lambda x, p=4: "-" if x is None or np.isnan(x) else f"{x:.{p}f}"
         self.v_sample.setText(fmt(sample))
         self.v_setpoint.setText(fmt(num("SampleTemperatureSetting"), 3))
         self.v_vti.setText(fmt(vti))
@@ -1979,7 +1975,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.v_heater.setText(fmt(num("SampleHeaterPower"), 5))
         fields_oe = atto.fields_oe()
         known = [b for b in fields_oe.values() if b is not None]
-        self.v_bmag.setText(f"{float(np.sqrt(sum(b * b for b in known))):.1f}" if known else "—")
+        self.v_bmag.setText(f"{float(np.sqrt(sum(b * b for b in known))):.1f}" if known else "-")
         for label, axis in ((self.v_bx, "X"), (self.v_by, "Y"), (self.v_bz, "Z")):
             label.setText(fmt(fields_oe.get(axis), 2))
         self.v_command.setText(f"Komut: {s.get('CurrentCommandName')} [{s.get('CurrentCommandStatus')}]")
@@ -2183,7 +2179,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     os.makedirs(cfg.output_dir, exist_ok=True)
                     self.bus.item_started.emit(item, path)
                     cfg.save(config_path)
-                    print(f"Numune: {cfg.sample_name or '—'} | Operatör: {cfg.operator or '—'} | Not: {cfg.note or '—'}")
+                    print(f"Numune: {cfg.sample_name or '-'} | Operatör: {cfg.operator or '-'} | Not: {cfg.note or '-'}")
                     sweeps.run(kind, cfg, self.atto, self.vna, on_point=self.bus.point.emit,
                                on_step=self.bus.step.emit)
                     self.bus.item_done.emit(item, "bitti", path)
@@ -2439,10 +2435,10 @@ class MainWindow(QtWidgets.QMainWindow):
         for title in ("Parametre 1 (en dış döngü)", "Parametre 2 (boş bırakılabilir)",
                       "Parametre 3 (en iç döngü, boş bırakılabilir)"):
             combo = QtWidgets.QComboBox()
-            combo.addItem("—", None)
+            combo.addItem("-", None)
             for n in numeric:
                 group = next((g for g, names in GROUPS.items() if n in names), "")   # aynı ad iki sekmede olabilir
-                combo.addItem(f"{nice(n)} ({UNITS[n][0] or 'adet'}) — {group}", n)
+                combo.addItem(f"{nice(n)} ({UNITS[n][0] or 'adet'}) [{group}]", n)
             values = QtWidgets.QLineEdit()
             values.setPlaceholderText("ör. 1.65, 3, 5, 10   ya da   2:10:2")
             form.addRow(title, combo)
@@ -2644,9 +2640,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if item["label"] in sweeps.KINDS and self.plots.points:
             self.send_plot(self.plots, [], text)
         if item["path"] and os.path.exists(item["path"]):
-            self.last_path = item["path"]
-            self.btn_open_dir.setEnabled(True)
-            self.btn_open_last.setEnabled(True)
+            self.set_last_path(item["path"])
         self.refresh_queue()
         if self.log_file is not None:
             self.log_file.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} | {status}: {message}\n")
@@ -2657,14 +2651,14 @@ class MainWindow(QtWidgets.QMainWindow):
         if on:
             sweeps.PAUSE.set()
             self.btn_pause.setText("▶ RESUME")
-            print("\n>>> PAUSE İSTENDİ — mevcut nokta bitince beklenecek.")
+            print("\n>>> PAUSE İSTENDİ: mevcut nokta bitince beklenecek.")
         else:
             sweeps.PAUSE.clear()
             self.btn_pause.setText("⏸ PAUSE")
 
     def abort(self):
         sweeps.STOP.set()
-        print("\n>>> ABORT İSTENDİ — mevcut adım bitince güvenli kapanış başlayacak; kuyruk durur.")
+        print("\n>>> ABORT İSTENDİ: mevcut adım bitince güvenli kapanış başlayacak; kuyruk durur.")
 
     def abort_key(self):
         if self.running:
@@ -2725,7 +2719,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.progress.setMaximum(info["total"])
         self.progress.setValue(info["index"])
         job = self.current["label"] if self.current else ""
-        self.setWindowTitle(f"[{100 * info['index'] // info['total']}%] {job} — {self.base_title}")
+        self.setWindowTitle(f"[{100 * info['index'] // info['total']}%] {job} | {self.base_title}")
 
     def update_eta(self):
         if not self.running or self.run_start is None:
@@ -2836,7 +2830,7 @@ class MainWindow(QtWidgets.QMainWindow):
         bad = sum(level == "bad" for level, *_ in results)
         warn = sum(level == "warn" for level, *_ in results)
         self.check_summary.setText("Her şey yolunda ✅" if not bad and not warn else
-                                   f"{bad} hata, {warn} uyarı — ayrıntılar aşağıda ({time.strftime('%H:%M:%S')})")
+                                   f"{bad} hata, {warn} uyarı; ayrıntılar aşağıda ({time.strftime('%H:%M:%S')})")
 
     # ------------------------------------------------------------------ Telegram
 
@@ -2929,7 +2923,7 @@ class MainWindow(QtWidgets.QMainWindow):
             notify.reply(chat_id, "🔇 Alarm sesi susturuldu (yeni alarm gelene kadar).")
         else:
             notify.reply(chat_id, ("" if command == "yardim" else f"Bilinmeyen komut: /{command}\n\n") +
-                         "Komutlar:\n" + "\n".join(f"/{c} — {d}" for c, d in notify.COMMANDS.items()))
+                         "Komutlar:\n" + "\n".join(f"/{c}: {d}" for c, d in notify.COMMANDS.items()))
 
     def limit_warning(self, items):
         """Mıknatıslı deneyde kullanıcı sınırı yoksa onay penceresine bilgi: donanım sınırları yine de uygulanır."""
@@ -2937,6 +2931,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if SIM or not any(no_limits(i["cfg"]) for i in magnet):
             return ""
         return f"\n\nℹ {HW_LIMITS_TEXT}"
+
+    def set_last_path(self, path):
+        self.last_path = path
+        for button in (self.btn_open_dir, self.btn_open_last):
+            button.setEnabled(True)
+        self.btn_open_dir.setToolTip(f"Son ölçümün klasörünü açar:\n{os.path.dirname(path)}")
+        self.btn_open_last.setToolTip(f"Son ölçümü Veri sekmesinde açar:\n{os.path.basename(path)}")
 
     def open_last_folder(self):
         if self.last_path:
@@ -2950,7 +2951,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def refresh_presets(self, select=""):
         names = sorted(f[:-5] for f in os.listdir(PRESET_DIR) if f.endswith(".json")) if os.path.isdir(PRESET_DIR) else []
         self.presets.clear()
-        self.presets.addItem("— seç —" if names else "— henüz yok —")
+        self.presets.addItem("(seç)" if names else "(henüz yok)")
         self.presets.addItems(names)
         if select in names:
             self.presets.setCurrentText(select)

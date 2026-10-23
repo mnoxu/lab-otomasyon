@@ -57,7 +57,7 @@ def build_points(segments):
             eps = abs(step) * 1e-9 + 1e-12
             n = int(np.floor((stop - start) / step + eps / abs(step))) + 1
             if n + len(points) > MAX_POINTS:
-                raise ValueError(f"Çok fazla nokta ({n}): ({start:g}, {stop:g}, {step:g}) — adımı kontrol et.")
+                raise ValueError(f"Çok fazla nokta ({n}): ({start:g}, {stop:g}, {step:g}): adımı kontrol et.")
             segment = [start + i * step for i in range(n)]
         for value in segment:
             if points and np.isclose(points[-1], value):

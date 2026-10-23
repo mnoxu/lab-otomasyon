@@ -54,7 +54,7 @@ def check(fetch=True):
         return "old", f"⬆ Güncelleme var ({behind} yeni değişiklik)", (
             detail + f"\n\nGitHub'da {behind} yeni değişiklik var:\n{new}\n\n"
             "Güncellemek için: programı kapat → GIT_GUNCELLE.bat → programı yeniden aç.")
-    return "ok", f"Sürüm {local['commit']} — güncel ✓", detail + "\nGitHub'daki en son halle aynı."
+    return "ok", f"Sürüm {local['commit']}: güncel ✓", detail + "\nGitHub'daki en son halle aynı."
 
 
 if __name__ == "__main__":

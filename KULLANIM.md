@@ -1,4 +1,4 @@
-# GTU Lab Otomasyon — Nasıl Kullanılır
+# GTU Lab Otomasyon: Nasıl Kullanılır
 
 attoDRY2100 (kriyostat + vektör mıknatıs) ve Agilent E8364B VNA ile FMR ölçümleri için arayüz.
 Notebook'lardaki 5 deneyin aynısını yapar: **Field**, **Vector |B|**, **Theta-Phi**, **Power**, **Temperature**.
@@ -36,7 +36,7 @@ attoDRY `192.168.1.1`, VNA `10.1.13.62`. Adresler değişirse kodu değil, GUI'd
 | `GUI_SIMULASYON.bat` | Cihaz olmadan, sahte attoDRY + VNA ile açar. Öğrenmek ve denemek için bunu kullan. |
 
 Çift tıkla, sadece arayüz penceresi açılır (Jupyter vb. açılmaz). Hiçbir şey açılmıyorsa klasördeki
-`gui_error.log` dosyasına bak — çoğunlukla 1. adımdaki kurulum eksiktir.
+`gui_error.log` dosyasına bak; çoğunlukla 1. adımdaki kurulum eksiktir.
 
 > ⚠️ GUI ile notebook'ları **aynı anda** cihazlara bağlama. İkisi aynı anda komut gönderirse birbirini bozar.
 
@@ -60,11 +60,11 @@ attoDRY `192.168.1.1`, VNA `10.1.13.62`. Adresler değişirse kodu değil, GUI'd
 | **Veri** | Eski ölçümleri açıp aynı grafiklerle incelemek. |
 | **Ayarlar** | Seyrek değişenler: VNA (zayıflatıcılar, averaging, state), Sıcaklık, Mıknatıs (sınırlar!), Alarmlar, Bağlantı / Çıktı, Log. |
 
-**ABORT, PAUSE, ışıklar ve ilerleme her sekmede en üstte durur** — acil durumda sekme aramazsın.
+**ABORT, PAUSE, ışıklar ve ilerleme her sekmede en üstte durur**; acil durumda sekme aramazsın.
 
 **Işıklar:** attoDRY / VNA bağlı (yeşil), RF açık (sarı), Deney çalışıyor (sarı), Alarm (kırmızı).
 
-## 4. Gerçek cihazla ilk gün — güvenli kontrol listesi
+## 4. Gerçek cihazla ilk gün: güvenli kontrol listesi
 
 1. **Bağlan**'a bas. Bağlanmak hiçbir ayarı değiştirmez. **Ana Sayfa**'daki sıcaklıkların ve Bx/By/Bz'nin
    attoDRY ekranıyla aynı olduğunu kontrol et.
@@ -145,12 +145,12 @@ adım 100 Oe, ince adım 20 Oe):
 - **Trace:** son ölçüm parlak, önceki 5 ölçüm soluk iz. Üstten trace'i seç.
   **Sarı imleci** sürükle → altta frekans ve değer yazar.
 - **Rezonans** (`auto` / `dip` / `peak` / `kapalı`): her trace'te rezonans otomatik bulunur, pembe kesikli çizgiyle
-  işaretlenir; altta f₀, FWHM ve Q yazar. Tek rezonans varsayar — birden fazla mod varsa sonuçlara güvenme.
+  işaretlenir; altta f₀, FWHM ve Q yazar. Tek rezonans varsayar; birden fazla mod varsa sonuçlara güvenme.
 - **Harita:** sweep değişkeni × frekans. Pembe noktalar her ölçümün rezonansı.
 - **Rezonans takibi:** f_res, FWHM ya da Q'nun sweep değişkenine göre değişimi. **Rezonans → CSV** ile kaydet.
 - Grafiklerde sağ tık → pyqtgraph menüsü (yakınlaştırma, PNG/SVG olarak dışa aktarma).
 
-## 7. Kuyruk — deneyleri sıraya koymak
+## 7. Kuyruk: deneyleri sıraya koymak
 
 1. **Deney** sekmesinde deneyi ve ayarları hazırla → **+ Kuyruğa ekle**. Tekrarla.
 2. Satırlar: ⏳ bekliyor, ▶ çalışıyor, ✅ bitti, ❌ hata, ■ abort.
@@ -233,7 +233,7 @@ deney, seri, durum (✅ bitti / ❌ hata / ■ abort), süre, nokta sayısı, no
 
 ## 8. Manuel sekmesi (deney yokken)
 
-- **Cihaz testi:** hiçbir ayarı değiştirmeden kontrol eder — attoDRY durumu, hata kodu, quench, sıcaklıklar,
+- **Cihaz testi:** hiçbir ayarı değiştirmeden kontrol eder: attoDRY durumu, hata kodu, quench, sıcaklıklar,
   alan okuması, etkin mıknatıs sınırları (mıknatıs sıcaklığının yanında acil durdurma ve quench eşikleri); VNA kimliği, hata kuyruğu, RF, kaynak gücü; kayıt klasörüne
   yazılabiliyor mu ve boş yer. Her laboratuvar gününün başında bir kez çalıştır.
   (Tek yan etki: VNA hata kuyruğu okunurken boşalır; okunan hatalar listede yazar.)
@@ -294,7 +294,7 @@ Listede olmayanların komutları **çalıştırılmaz**.
 | `/yardim` | Komut listesi |
 
 Program açılmadan **önce** gönderilmiş komutlar yok sayılır (sabah açınca dünkü `/abort` çalışmaz).
-Deney başlatmak Telegram'dan **yapılamaz** — sadece bilgisayardan, ARM ile.
+Deney başlatmak Telegram'dan **yapılamaz**, sadece bilgisayardan, ARM ile.
 İnternet yoksa log'a bir kez uyarı düşer; deney etkilenmez, bağlantı gelince bot kendiliğinden devam eder.
 
 ## 11. Veri dosyaları
@@ -311,7 +311,7 @@ Her deney **Kayıt klasörü** (varsayılan `Belgeler\olcumler`) içine üç dos
 ölçümler arasında gezersin. x ekseni otomatik seçilir, listeden değiştirilebilir. Altta o dosyanın `_config.json`'u görünür.
 
 **Dosya → Ayar yükle / kaydet:** bir deneyin ayarlarını JSON olarak sakla, sonra geri yükle.
-Eski bir deneyi aynen tekrarlamak için onun `_config.json`'unu yükleyebilirsin — ama içinde o deneyin dosya adı
+Eski bir deneyi aynen tekrarlamak için onun `_config.json`'unu yükleyebilirsin, ama içinde o deneyin dosya adı
 dolu gelir; tekrar çalıştırmadan önce ****Dosya adı**'ı boşalt** (yoksa "dosya zaten var" der).
 Her START'ta ayarlar `last_config.json`'a da yazılır; GUI açılışta bunları geri getirir.
 
@@ -328,7 +328,7 @@ Her START'ta ayarlar `last_config.json`'a da yazılır; GUI açılışta bunlar�
 | Alan oturmuyor (timeout) | **Alan toleransı** çok küçük ya da **Zaman aşımı** kısa olabilir. attoDRY ekranını kontrol et. |
 | RF ışığı kırmızı | RF durumu okunamadı. VNA ön panelini kontrol et; gerekirse **Bağlantıyı kes** → **Bağlan**. |
 | Ayar kutusu değeri kendi değişti | Değer izin verilen aralık dışındaydı, sınıra çekildi; log'da UYARI yazar. |
-| "Zaten açık" penceresi | Program zaten açık (görev çubuğuna bak). Aynı anda tek kopya çalışır. Çoğunlukla: ilk açılış 10–20 sn sürer, açılmadı sanıp tekrar çift tıklanmıştır — bekle, ilk kopya açılır. Hiç pencere görünmüyorsa mesajdaki süreç numarasını Görev Yöneticisi'nde (Ayrıntılar) bulup sonlandır. |
+| "Zaten açık" penceresi | Program zaten açık (görev çubuğuna bak). Aynı anda tek kopya çalışır. Çoğunlukla: ilk açılış 10–20 sn sürer, açılmadı sanıp tekrar çift tıklanmıştır; bekle, ilk kopya açılır. Hiç pencere görünmüyorsa mesajdaki süreç numarasını Görev Yöneticisi'nde (Ayrıntılar) bulup sonlandır. |
 | "VNA ayarı deney sırasında değişmiş" | Biri VNA ön panelinden (ya da notebook'tan) ayar değiştirdi. Ölçüm kaydedilmedi; o ana kadarki veri dosyada. |
 | "VNA RF OUTPUT kapalı" | RF deney sırasında kapatılmış. Kim kapattı, kontrol et; deneyi yeniden başlat. |
 | "alanı …, hedef … attoDRY'den biri alanı mı değiştirdi?" | Ölçülen alan hedeften çok uzak. attoDRY WebApp'inden müdahale ya da mıknatıs sorunu. |
@@ -339,7 +339,7 @@ Her START'ta ayarlar `last_config.json`'a da yazılır; GUI açılışta bunlar�
 ### VNA'yı başkalarıyla paylaşmak (LabVIEW vb.)
 
 Aynı VNA'yı başka gruplar LabVIEW ile kullanıyor. Bu program deney başlatırken VNA'yı baştan kurar
-(trace'leri siler, frekans/gücü değiştirir) — o anda başkası ölçüm alıyorsa işi bozulur. Bunu önlemek için:
+(trace'leri siler, frekans/gücü değiştirir); o anda başkası ölçüm alıyorsa işi bozulur. Bunu önlemek için:
 
 - **Başlamadan bakar:** START, KUYRUĞU BAŞLAT ve manuel RF AÇ'tan önce VNA'yı hiçbir ayarı değiştirmeden okur.
   Sürekli tarama açıksa, RF açıksa, başka programın trace'leri varsa ya da ekranda başkasının notu varsa
@@ -356,7 +356,7 @@ Aynı VNA'yı başka gruplar LabVIEW ile kullanıyor. Bu program deney başlatı
   mesajda ekrandaki not ya da "LabVIEW / ön panel olabilir" yazar, Telegram'a da gider.
 - **Bağlıyken ama boştayken** 15 saniyede bir bakar: VNA başka biri tarafından değiştirildiyse ekranda bildirim
   çıkar (programı bekletmez) ve Telegram'a mesaj gider ("VNA'yı başka biri kullanmaya başladı").
-- **Ana Sayfa → VNA paneli:** 🟢 Serbest / 🟠 Başkası kullanıyor olabilir (nedenleriyle) / 🟢 Bizde — deney sürüyor;
+- **Ana Sayfa → VNA paneli:** 🟢 Serbest / 🟠 Başkası kullanıyor olabilir (nedenleriyle) / 🟢 Bizde: deney sürüyor;
   altında merkez frekans, span, nokta, güç, RF, sürekli tarama, trace'ler, ekran notu ve son kontrol saati.
 - **attoDRY de izlenir:** deney yokken **sample setpoint**'i ya da **X/Y/Z alan hedefi** dışarıdan değişirse
   (attoDRY WebApp'i, LabVIEW, notebook, başka bir bilgisayardaki bu program) aynı şekilde bildirim + Telegram.
@@ -365,16 +365,16 @@ Aynı VNA'yı başka gruplar LabVIEW ile kullanıyor. Bu program deney başlatı
 
 LabVIEW tarafı bu notu okumaz; onlara VNA ekranındaki **KULLANIMDA** satırına bakmalarını söyle.
 
-## 13. Güvenlik kuralları — özet
+## 13. Güvenlik kuralları: özet
 
 - **Mıknatıs donanım sınırları her zaman korunur** (X/Y 1 T, Z 9 T, vektör 1 T); istersen Ayarlar → Mıknatıs'ta
   daha küçük sınır ver.
 - **Mıknatıs sıcaklığı 7.0 K'yi geçerse** deney her durumda durur (quench ~7.9 K). **Mıknatıs maks. sıcaklık**
   ayarı bundan küçük olmalı. Alan rampası sırasında da 10 s'de bir bakılır.
 - **Alan rampası** ~40 Oe/s: bekleme süresi otomatik uzar (9 T'den sıfıra ~40 dk; zaman aşımı = ayar + rampa x 1.5).
-- **ARM** her başlatmadan sonra kendiliğinden kalkar — her deney bilinçli olarak başlatılır.
+- **ARM** her başlatmadan sonra kendiliğinden kalkar; her deney bilinçli olarak başlatılır.
 - Deney nasıl biterse bitsin (normal / hata / ABORT): **RF kapanır**; mıknatıs 0 Oe'ye iner
-  (Field her zaman; Vector ve Theta-Phi'de **Bitince alanı sıfırla** açıksa — varsayılan açık).
+  (Field her zaman; Vector ve Theta-Phi'de **Bitince alanı sıfırla** açıksa, varsayılan açık).
 - **PAUSE'da RF açık kalır.** Uzun duraklama gerekiyorsa ABORT et.
 - **Notebook'larla aynı anda bağlanma.** Program bunu engelleyemez; ama ölçüm sırasında VNA ayarı ya da
   mıknatıs alanı dışarıdan değişirse fark eder ve deneyi durdurur (veri yanlış kaydedilmez).
@@ -386,7 +386,7 @@ LabVIEW tarafı bu notu okumaz; onlara VNA ekranındaki **KULLANIMDA** satırın
   hangi ayar olduğu yazılır. `"false"` metni yanlışlıkla "açık" sayılmaz.
 - **Manuel alan ve sıcaklık** komutları onay sorar (yanlış yazılan 50000 Oe ya da 165 K'ye karşı).
 - **Ondalık ayırıcı:** sayı kutularında nokta kullan (`12.8175`). **Seri üret**'teki değer listelerinde virgül
-  AYIRICIDIR: `2,5` iki değer demektir (2 ve 5), 2.5 değil — önizlemedeki iş sayısına bak.
+  AYIRICIDIR: `2,5` iki değer demektir (2 ve 5), 2.5 değil; önizlemedeki iş sayısına bak.
 - **Eski ölçüm dosyalarının üzerine hiçbir zaman yazılmaz** (veri, `_config.json`, `_log.txt`).
 - Deney sürerken **Windows uyku moduna geçmez** (ekran kapanabilir). Dizüstünde kapağı kapatma; gece
   kuyruğundan önce Windows Update'in yeniden başlatmasını ertele.
@@ -418,7 +418,7 @@ seçince form (deney türü dahil) dolar; numune / operatör / not değişmez. D
 
 **Deney bitince**: pencere görev çubuğunda yanıp söner, bip sesi çalar. **📂 Klasörü aç** ve
 **📈 Veri sekmesinde aç** son ölçüm dosyasına götürür. Deney sürerken pencere başlığında ilerleme yazar
-(`[45%] Field — …`), görev çubuğundan bile görünür.
+(`[45%] Field | …`), görev çubuğundan bile görünür.
 
 **Görüntüleyici**: **Son dosyalar ▾** menüsü son açılan 15 dosyayı tutar.
 
@@ -431,7 +431,7 @@ seçince form (deney türü dahil) dolar; numune / operatör / not değişmez. D
 **Pencere boyutu ve konumu** kapanışta hatırlanır (`pencere.ini`).
 
 **Sürüm kontrolü** (üst şeritte, mod etiketinin yanında): açılışta ve sonra 3 saatte bir GitHub'a bakar.
-`Sürüm a1b2c3d — güncel ✓` (yeşil) ya da `⬆ Güncelleme var (3 yeni değişiklik)` (turuncu; ilk görüldüğünde
+`Sürüm a1b2c3d: güncel ✓` (yeşil) ya da `⬆ Güncelleme var (3 yeni değişiklik)` (turuncu; ilk görüldüğünde
 ne değiştiğini listeleyen bir pencere de açılır). Tıkla: ayrıntı + yeniden kontrol. Sadece bakar, kodu değiştirmez:
 güncellemek için programı kapat → `GIT_GUNCELLE.bat` → yeniden aç. Klasör ZIP ile indirildiyse ya da internet /
 GitHub girişi yoksa gri "kontrol edilemedi" yazar; program normal çalışır.

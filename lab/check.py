@@ -57,7 +57,7 @@ def run_checks(cfg, atto, vna):
             return "bad", f"okunamadı: {', '.join(missing)}"
         text = ", ".join(f"B{a.lower()} = {v:+.1f}" for a, v in values.items()) + " Oe"
         if any(abs(v) > 5 for v in values.values()):
-            return "warn", text + " — mıknatıs alan veriyor"
+            return "warn", text + " (mıknatıs alan veriyor)"
         return "ok", text
 
     def limits():
@@ -96,7 +96,7 @@ def run_checks(cfg, atto, vna):
     def power():
         value = float(vna.query("SOUR1:POW?").strip())
         if value > cfg.max_source_power_dbm:
-            return "warn", f"{value:g} dBm — Maks. kaynak gücü {cfg.max_source_power_dbm:g} dBm'den büyük"
+            return "warn", f"{value:g} dBm, Maks. kaynak gücü {cfg.max_source_power_dbm:g} dBm'den büyük"
         return "ok", f"{value:g} dBm"
 
     check("VNA kimliği", identity)
@@ -110,7 +110,7 @@ def run_checks(cfg, atto, vna):
         with tempfile.NamedTemporaryFile(dir=cfg.output_dir, prefix=".yazma_testi_"):
             pass
         free = shutil.disk_usage(cfg.output_dir).free / 1e9
-        return ("warn" if free < 5 else "ok"), f"{cfg.output_dir} — yazılabilir, {free:.1f} GB boş"
+        return ("warn" if free < 5 else "ok"), f"{cfg.output_dir}: yazılabilir, {free:.1f} GB boş"
 
     check("Kayıt klasörü", folder)
     return results
