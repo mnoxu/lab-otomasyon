@@ -5,6 +5,8 @@ import os
 import json
 from dataclasses import dataclass, field, asdict, fields
 
+from .attodry import HW_AXIS_MAX_OE, HW_VECTOR_MAX_OE
+
 
 @dataclass
 class Config:
@@ -50,8 +52,8 @@ class Config:
     field_poll_s: float = 1.0
     field_settle_s: float = 2.0
     field_timeout_s: float = 300.0
-    axis_hard_limit_oe: dict = field(default_factory=lambda: {"X": None, "Y": None, "Z": None})
-    total_field_limit_oe: object = None
+    axis_hard_limit_oe: dict = field(default_factory=lambda: dict(HW_AXIS_MAX_OE))   # varsayılan = donanım sınırı
+    total_field_limit_oe: object = HW_VECTOR_MAX_OE     # sadece vektör alanda (birden fazla eksen) uygulanır
     magnet_temp_max_k: object = None
     magnet_temp_max_rise_k: object = None
 
@@ -135,6 +137,14 @@ class Config:
                 if steps:
                     cfg.temp_step_k = round(float(steps[0]), 9)
                 cfg.temperature_points_k = []
+        # Eski kayıtlardaki None (= donanım sınırı) formda sayı olarak görünsün; anlamı değişmez.
+        if cfg.axis_hard_limit_oe is None:
+            cfg.axis_hard_limit_oe = dict(HW_AXIS_MAX_OE)
+        elif isinstance(cfg.axis_hard_limit_oe, dict):
+            cfg.axis_hard_limit_oe = {**cfg.axis_hard_limit_oe, **{a: v for a, v in HW_AXIS_MAX_OE.items()
+                                                                 if cfg.axis_hard_limit_oe.get(a) is None}}
+        if cfg.total_field_limit_oe is None:
+            cfg.total_field_limit_oe = HW_VECTOR_MAX_OE
         return cfg
 
 
@@ -258,7 +268,8 @@ HELP = {
     "field_settle_s": "Alan oturduktan sonra ölçümden önce ek bekleme.",
     "field_timeout_s": "Alan bu sürede hedefe oturmazsa deney hata verip durur. Rampa süresi (~40 Oe/s, x1.5) "
                        "otomatik eklenir: 9 T'den sıfıra dönüş ~40 dk sürebilir.",
-    "axis_hard_limit_oe": "Eksen başına mutlak alan sınırı, ör. {'X': 5000, 'Y': 5000, 'Z': 20000}. "
+    "axis_hard_limit_oe": "Eksen başına mutlak alan sınırı. Varsayılan = donanım sınırları {'X': 10000, 'Y': 10000, "
+                          "'Z': 90000}; daha küçüğünü yazabilirsin, ör. {'X': 5000, 'Y': 5000, 'Z': 20000}. "
                           "Donanım sınırları HER ZAMAN uygulanır (X/Y 10000 Oe = 1 T, Z 90000 Oe = 9 T); burası ancak "
                           "daha küçük bir sınır koyar. None ya da yazılmayan eksen = donanım sınırı. "
                           "Bütün deneyler ve manuel kontrol sınırı aşan hedefi reddeder.",

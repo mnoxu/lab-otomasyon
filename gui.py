@@ -105,8 +105,12 @@ HW_LIMITS_TEXT = (f"Kullanıcı sınırı yok: donanım sınırları uygulanıyo
 
 
 def no_limits(cfg):
-    limits = cfg.axis_hard_limit_oe or {}
-    return all(limits.get(a) is None for a in "XYZ") and cfg.total_field_limit_oe is None
+    """Kullanıcı donanımdan küçük bir sınır vermemiş: etkin sınırlar = donanım sınırları."""
+    try:
+        return (all(sweeps.axis_limit(cfg, a) == HW_AXIS_MAX_OE[a] for a in "XYZ")
+                and sweeps.vector_limit(cfg) == HW_VECTOR_MAX_OE)
+    except (TypeError, ValueError, AttributeError):
+        return False
 
 
 def summary(label, cfg):
