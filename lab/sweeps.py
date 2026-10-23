@@ -10,7 +10,7 @@ from datetime import datetime
 import numpy as np
 
 from .attodry import AXIS_TO_ID, START_FUNC
-from .vna import TRACE_DEFINITIONS, TRACE_FORMAT_INFO
+from .vna import TRACE_DEFINITIONS, TRACE_FORMAT_INFO, validate_traces
 from .analysis import find_resonance
 
 STOP = threading.Event()
@@ -634,6 +634,13 @@ def preflight(cfg, kind):
         raise ValueError(f"Sıcaklık modu SET_AND_WAIT ya da CHECK_ONLY olmalı, '{c.temperature_mode}' değil.")
     if c.rf_power_dbm > c.max_source_power_dbm and kind != "power":
         raise ValueError(f"RF güç {c.rf_power_dbm:g} dBm > Maks. kaynak gücü {c.max_source_power_dbm:g} dBm.")
+    if c.selected_traces:          # boş = VNA'daki trace'ler okunur
+        if len(set(map(str, c.selected_traces))) != len(c.selected_traces):
+            raise ValueError("Aynı trace iki kez seçilmiş.")
+        try:
+            validate_traces(c.selected_traces)
+        except ValueError as error:
+            raise ValueError(f"Trace seçimi: {error} ({len(c.selected_traces)} seçili)")
     name = os.path.basename(c.data_file.strip())
     if re.search(r'[<>:"|?*]', name):
         raise ValueError(f"Dosya adında kullanılamayan karakter var: {name!r}")
@@ -781,7 +788,8 @@ FIXED_COLS = {"field": 7, "vector": 16, "theta_phi": 16, "power": 7, "temperatur
 
 
 def estimate_bytes(cfg, kind):
-    trace_width = sum(width + 1 for *_, width in trace_columns(cfg.traces)) if cfg.traces else 4 * 23   # trace'ler deney başında okunur: 4 varsay
+    traces = cfg.selected_traces or cfg.traces
+    trace_width = sum(width + 1 for *_, width in trace_columns(traces)) if traces else 4 * 23   # VNA'dan okunacak: 4 varsay
     row = FIXED_COLS[kind] * 17 + trace_width
     return count_points(cfg, kind) * cfg.points * row
 
@@ -802,7 +810,7 @@ def run(kind, cfg, atto, vna, on_point=None, on_step=None):
     print(f"\n{'=' * 78}\n{kind.upper()} SWEEP START\nData file: {path}\n{'=' * 78}")
     try:
         preflight(cfg, kind)
-        exp.step("Hazırlık", "VNA trace'leri okunuyor")
+        exp.step("Hazırlık", "VNA trace'leri kuruluyor" if cfg.selected_traces else "VNA trace'leri okunuyor")
         vna.discover(cfg)              # tablo kolonları için trace'ler motorlardan önce bilinmeli
         config_path = os.path.splitext(path)[0] + "_config.json"
         if os.path.exists(config_path):      # GUI deneyden önce yazdı: okunan trace'ler de girsin

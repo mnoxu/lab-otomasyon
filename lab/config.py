@@ -41,7 +41,8 @@ class Config:
     rec_b_att_db: float = 0.0
     averaging_on: bool = False
     averaging_count: int = 4
-    traces: list = field(default_factory=list)   # formda yok: deney başında VNA'daki mevcut trace'lerden doldurulur
+    traces: list = field(default_factory=list)   # formda yok: deney başında doldurulur (seçilenler ya da VNA'dakiler)
+    selected_traces: list = field(default_factory=list)   # TRACE_DEFINITIONS adları; boş = VNA'daki trace'ler okunur
 
     # --- Mıknatıs ---
     field_tol_oe: float = 1.0
@@ -177,7 +178,7 @@ LABELS = {
     "use_state_recall": "State dosyası yükle", "state_file": "State dosyası",
     "center_ghz": "Merkez frekans", "span_ghz": "Span", "points": "Nokta sayısı", "ifbw_hz": "IF bant genişliği",
     "rf_power_dbm": "RF güç", "rec_a_att_db": "Alıcı A zayıflatma", "rec_b_att_db": "Alıcı B zayıflatma",
-    "averaging_on": "Averaging", "averaging_count": "Averaging sayısı",
+    "averaging_on": "Averaging", "averaging_count": "Averaging sayısı", "selected_traces": "Trace'ler",
     "field_tol_oe": "Alan toleransı", "field_stable_hits": "Kararlılık okuması", "field_poll_s": "Okuma aralığı",
     "field_settle_s": "Oturma beklemesi", "field_timeout_s": "Zaman aşımı",
     "axis_hard_limit_oe": "Eksen sınırları (Oe)", "total_field_limit_oe": "Toplam |B| sınırı (Oe)",
@@ -235,8 +236,8 @@ HELP = {
     "temp_thermal_lag_s": "Sıcaklık oturduktan sonra örneğin ısınması/soğuması için ek bekleme.",
     "temp_timeout_s": "Sıcaklık bu sürede oturmazsa deney hata verip durur.",
     # VNA
-    "use_state_recall": "Açıksa deney başında VNA'ya State dosyası yüklenir (kalibrasyon vb.). Ölçülecek trace'ler "
-                        "VNA'da o an ne varsa (state yüklendiyse ondan sonra) oradan okunur.",
+    "use_state_recall": "Açıksa deney başında VNA'ya State dosyası yüklenir (kalibrasyon vb.). Trace seçilmediyse "
+                        "ölçülecek trace'ler VNA'da o an ne varsa (state yüklendiyse ondan sonra) oradan okunur.",
     "state_file": "VNA'nın kendi diskindeki state dosyası (ör. D:\\recall_state3.cst).",
     "center_ghz": "Frekans taramasının merkezi.",
     "span_ghz": "Frekans taramasının genişliği. Tarama: merkez ± span/2.",
@@ -247,6 +248,9 @@ HELP = {
     "rec_b_att_db": "B alıcısı zayıflatıcısı.",
     "averaging_on": "Açıksa her noktada 'Averaging sayısı' kadar sweep alınıp ortalanır.",
     "averaging_count": "Averaging açıkken nokta başına sweep sayısı.",
+    "selected_traces": "Ölçülecek trace'ler (notebook'taki SELECTED_TRACES). HİÇBİRİ seçili değilse VNA'da o an ne "
+                       "varsa (state yüklendiyse ondan sonra) okunur. Seçiliyse: state yüklendikten sonra VNA'daki "
+                       "BÜTÜN trace'ler silinir, seçilenler Channel 1'de kurulup formatları doğrulanır. En fazla 8.",
     # Mıknatıs
     "field_tol_oe": "Alan bu kadar sapmayla 'hedefte' sayılır.",
     "field_stable_hits": "Alanın oturdu sayılması için art arda kaç okumanın tolerans içinde olması gerektiği.",

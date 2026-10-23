@@ -58,7 +58,7 @@ attoDRY `192.168.1.1`, VNA `10.1.13.62`. Adresler değişirse kodu değil, GUI'd
 | **Kuyruk** | Sıradaki işler, ▲▼ Sil, **ARM + KUYRUĞU BAŞLAT**. |
 | **Manuel** | Elle sıcaklık, alan ve RF. |
 | **Veri** | Eski ölçümleri açıp aynı grafiklerle incelemek. |
-| **Ayarlar** | Seyrek değişenler: VNA (trace'ler, zayıflatıcılar, averaging), Sıcaklık, Mıknatıs (sınırlar!), Alarmlar, Bağlantı / Çıktı, Log. |
+| **Ayarlar** | Seyrek değişenler: VNA (zayıflatıcılar, averaging, state), Sıcaklık, Mıknatıs (sınırlar!), Alarmlar, Bağlantı / Çıktı, Log. |
 
 **ABORT, PAUSE, ışıklar ve ilerleme her sekmede en üstte durur** — acil durumda sekme aramazsın.
 
@@ -83,10 +83,13 @@ attoDRY `192.168.1.1`, VNA `10.1.13.62`. Adresler değişirse kodu değil, GUI'd
 
 1. **Deney** sekmesinde üstteki butonlardan deneyi seç; altında sadece o deneyin ayarları görünür.
 2. Ayarları ve temel VNA değerlerini gir. Seyrek değişenler **Ayarlar** sekmesinde:
-   **VNA** (trace'ler, zayıflatıcılar, averaging), **Sıcaklık** (tolerans, bekleme süreleri),
+   **VNA** (zayıflatıcılar, averaging, state), **Sıcaklık** (tolerans, bekleme süreleri),
    **Mıknatıs** (tolerans, sınırlar), **Bağlantı / Çıktı** (klasör, dosya adı).
-3. **Trace seçimi** (Ayarlar → VNA): S-parametre × format kutularını işaretle, en fazla 8.
-   İşaretleme sırası VNA'daki trace sırası olur.
+3. **Trace seçimi** (Deney sekmesi → VNA kutusu, S11/S21/S12/S22 × MLOG…POL tablosu), en fazla 8:
+   - **Hiçbiri işaretli değil** → VNA'da o an hangi trace'ler varsa (state yüklendiyse ondan sonra) onlar okunur.
+   - **İşaretliyse** → deney başında state yüklendikten sonra VNA'daki **bütün trace'ler silinir**, seçilenler
+     Channel 1'de kurulup formatları doğrulanır. Dosya kolonları tablodaki sırayla (S11 satırı önce). Silinecek trace'ler
+     START / kuyruk onay penceresinde ⚠ ile listelenir, oradan vazgeçebilirsin.
 4. **Dosya adı**'ı **boş bırak** → otomatik ad (`field_20261008_143012.txt` gibi). Var olan dosyanın üzerine asla yazılmaz.
 5. Sağdaki ön izlemeye bak (kırmızı ⚠ yoksa) → **ARM**'ı işaretle → **START**. Çıkan özeti kontrol et → **Yes**.
 

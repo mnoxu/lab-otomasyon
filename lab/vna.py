@@ -36,7 +36,7 @@ def validate_traces(traces):
     if not traces:
         raise ValueError("At least one VNA trace must be selected.")
     if len(traces) > 8:
-        raise ValueError("At most 8 traces (2 windows x 4) are supported.")
+        raise ValueError("En fazla 8 trace seçilebilir.")
     for name in traces:
         if name not in TRACE_DEFINITIONS:
             raise ValueError(f"Unknown trace: {name}")
@@ -245,14 +245,50 @@ class Vna:
 
     # ---------------- setup ----------------
 
+    def build_traces(self, selected):
+        """Notebook setup_vna: Channel 1'deki BÜTÜN trace'leri siler, seçilenleri kurar
+        (PAR:DEF -> TRAC:FEED -> PAR:SEL -> FORM), her formatı ve sonda kataloğu doğrular.
+        1-4. trace pencere 1'e, 5-8. pencere 2'ye (E8364B tek pencerede fazlasını reddedebiliyor)."""
+        validate_traces(selected)
+        for name in self.catalog():
+            self.write(f"CALC{CHANNEL}:PAR:DEL '{name}'")
+            self.opc()
+        if self.catalog():
+            raise RuntimeError("VNA'daki eski trace'ler silinemedi (CH1 kataloğu boşalmadı).")
+        for window in (1, 2):
+            if window == 2 and len(selected) <= 4:
+                self.write("DISP:WIND2:STAT OFF")
+                continue
+            self.write(f"DISP:WIND{window}:STAT ON")
+            for number in range(32, 0, -1):
+                self.write(f"DISP:WIND{window}:TRAC{number}:DEL")
+        self.write("*CLS")             # boş trace / olmayan pencere silmek hata kuyruğunu doldurabilir
+        for number, name in enumerate(selected, start=1):
+            parameter, fmt = TRACE_DEFINITIONS[name]
+            window, slot = (1, number) if number <= 4 else (2, number - 4)
+            self.write(f"CALC{CHANNEL}:PAR:DEF '{name}',{parameter}")
+            self.write(f"DISP:WIND{window}:TRAC{slot}:FEED '{name}'")
+            self.write(f"CALC{CHANNEL}:PAR:SEL '{name}'")
+            self.write(f"CALC{CHANNEL}:FORM {fmt}")
+            self.opc()
+            self.error_check(name)
+            self.verify_format(fmt, context=name)
+        found = self.catalog()
+        if found != {name: TRACE_DEFINITIONS[name][0] for name in selected}:
+            raise RuntimeError(f"VNA trace kataloğu seçimle uyuşmuyor: {found}")
+
     def discover(self, cfg):
-        """State dosyasını (açıksa) yükler, sonra VNA'daki mevcut trace'leri OLDUĞU GİBİ okur (silmez, kurmaz,
-        pencerelere dokunmaz). Her trace'in S-parametresi ve formatı VNA'dan alınır; dosya/grafik adı
-        CH1_<S>_<FORMAT>. cfg.traces bununla doldurulur ve döndürülür."""
+        """State dosyasını (açıksa) yükler. Trace seçildiyse (cfg.selected_traces) onları kurar; seçilmediyse
+        VNA'daki mevcut trace'leri OLDUĞU GİBİ okur (silmez, kurmaz, pencerelere dokunmaz). Her trace'in
+        S-parametresi ve formatı VNA'dan alınır; dosya/grafik adı CH1_<S>_<FORMAT>. cfg.traces bununla
+        doldurulur ve döndürülür."""
         if cfg.use_state_recall:
             print("Recalling VNA state:", cfg.state_file)
             self.write(f"MMEM:LOAD '{cfg.state_file}'")
             self.opc()
+        if cfg.selected_traces:
+            print("Seçilen trace'ler kuruluyor:", ", ".join(cfg.selected_traces))
+            self.build_traces(list(cfg.selected_traces))
         found = self.catalog()
         if not found:
             raise RuntimeError("VNA'da hiç trace yok. VNA'da ölçmek istediğin trace'leri aç, sonra deneyi başlat.")
@@ -271,12 +307,14 @@ class Vna:
                 raise RuntimeError(f"VNA'da {parameter} / {fmt} iki kez var ('{names[name]}' ve '{actual}'); "
                                    "aynı trace iki kez ölçülemez, birini kaldır.")
             names[name] = actual
+        if cfg.selected_traces:        # dosya kolonları seçim sırasıyla (katalog sırası farklı olabilir)
+            names = {name: names[name] for name in cfg.selected_traces}
         validate_traces(list(names))
         self.error_check("trace discovery")
         self.trace_map = names
         self._discovered = cfg
         cfg.traces = list(names)
-        print("VNA trace'leri (VNA'dan okundu):", ", ".join(f"{n} ('{a}')" for n, a in names.items()))
+        print(f"VNA trace'leri ({'kuruldu, doğrulandı' if cfg.selected_traces else 'VNA dan okundu'}):", ", ".join(f"{n} ('{a}')" for n, a in names.items()))
         return cfg.traces
 
     def setup(self, cfg, power_dbm=None):

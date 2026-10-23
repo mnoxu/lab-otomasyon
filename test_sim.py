@@ -163,6 +163,17 @@ def test_human_errors(tmp):
     raises(vna.discover, cfg, text="R1")
     vna.res.preset_traces()
     raises(vna.discover, cfg, text="hiç trace yok")
+    # trace seçildiyse (SELECTED_TRACES): VNA'dakiler silinir, seçilenler seçim sırasıyla kurulur ve doğrulanır
+    vna.res.preset_traces(("LabVIEW_1", "S11", "MLOG"))
+    picked = ["CH1_S21_PHAS", "CH1_S11_MLOG", "CH1_S22_POL"]
+    cfg.selected_traces = picked
+    assert vna.discover(cfg) == picked and cfg.traces == picked, cfg.traces
+    assert set(vna.res.catalog) == set(picked) and vna.res.formats["CH1_S22_POL"] == "POL"
+    for bad, text in ((["CH1_S21_MLOG"] * 2, "iki kez"), (["CH1_S99_MLOG"], "Unknown"),
+                      (list(sweeps.TRACE_DEFINITIONS)[:9], "En fazla 8")):
+        raises(sweeps.preflight, Config(selected_traces=bad), "field", text=text)
+    sweeps.preflight(Config(selected_traces=list(sweeps.TRACE_DEFINITIONS)[:8]), "field")
+    cfg.selected_traces = []
     # attoDRY'den alan değiştirilirse ölçüm yapılmamalı; küçük gürültü sorun olmamalı
     exp = sweeps.Experiment(cfg, atto, vna)
     exp.check_field((0.1, -0.2, 100.3), (0, 0, 100))

@@ -51,7 +51,7 @@ os.environ.setdefault("PYQTGRAPH_QT_LIB", "PySide6")    # PyQt5 de kuruluysa pyq
 import pyqtgraph as pg
 
 from lab.config import Config, GROUPS, UNITS, HELP, CHOICES, SAMPLE_FIELDS, label as nice
-from lab.vna import Vna, busy_reasons, note_text, snapshot_changes
+from lab.vna import Vna, TRACE_FORMAT_INFO, busy_reasons, note_text, snapshot_changes
 from lab.attodry import START_FUNC, target_changes
 from lab import sweeps, notify, surum
 from lab.analysis import find_series
@@ -435,6 +435,73 @@ class SegmentTable(QtWidgets.QWidget):
                 self.add_row(axis, seg)
         self.blockSignals(False)
         self.changed.emit()
+
+
+class NoWheel(QtCore.QObject):
+    """Fare tekerleği açılır listeyi (SET_AND_WAIT / CHECK_ONLY) ya da sayı kutusunu değiştirmesin: sayfayı
+    kaydırırken üstünden geçince ayar fark edilmeden değişiyordu. Teker sayfayı kaydırmaya devam eder
+    (olay yok sayılır, üstteki kaydırma alanına geçer). Değer yazarak / oklarla / tıklayıp seçerek değişir."""
+
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Wheel and isinstance(obj, (QtWidgets.QComboBox, QtWidgets.QAbstractSpinBox)):
+            event.ignore()
+            return True
+        return False
+
+
+class TraceGrid(QtWidgets.QWidget):
+    """Notebook'taki SELECTED_TRACES: 4 S-parametresi x 8 format onay kutusu. Hiçbiri = VNA'daki trace'ler."""
+    changed = QtCore.Signal()
+    PARAMS = ("S11", "S21", "S12", "S22")
+
+    def __init__(self):
+        super().__init__()
+        grid = QtWidgets.QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        self.boxes = {}
+        for col, fmt in enumerate(TRACE_FORMAT_INFO, start=1):
+            head = QtWidgets.QLabel(fmt, alignment=Qt.AlignCenter)
+            head.setToolTip(TRACE_FORMAT_INFO[fmt]["description"])
+            grid.addWidget(head, 0, col)
+        for row, parameter in enumerate(self.PARAMS, start=1):
+            grid.addWidget(QtWidgets.QLabel(parameter), row, 0)
+            for col, fmt in enumerate(TRACE_FORMAT_INFO, start=1):
+                name = f"CH1_{parameter}_{fmt}"
+                box = QtWidgets.QCheckBox()
+                box.setToolTip(f"{name}: {parameter} {TRACE_FORMAT_INFO[fmt]['description']}")
+                box.toggled.connect(self.on_toggle)
+                grid.addWidget(box, row, col, alignment=Qt.AlignCenter)
+                self.boxes[name] = box
+        self.status = QtWidgets.QLabel("", objectName="caption", wordWrap=True)
+        grid.addWidget(self.status, len(self.PARAMS) + 1, 0, 1, len(TRACE_FORMAT_INFO) + 1)
+        self.on_toggle()
+
+    def on_toggle(self, *_):
+        n = len(self.value())
+        self.status.setText("Hiçbiri seçili değil → VNA'daki mevcut trace'ler okunur." if not n else
+                            f"<span style='color:#ff6b6b'>{n} seçili — en fazla 8!</span>" if n > 8 else
+                            f"{n}/8 seçili → deney başında VNA'daki trace'ler silinip bunlar kurulur.")
+        self.changed.emit()
+
+    def value(self):
+        return [name for name, box in self.boxes.items() if box.isChecked()]     # TRACE_DEFINITIONS sırası
+
+    def set_value(self, names):
+        names = names if isinstance(names, list) else []
+        unknown = [n for n in names if n not in self.boxes]
+        if unknown:
+            print(f"UYARI: bilinmeyen trace(ler) atlandı: {unknown}")
+        for name, box in self.boxes.items():
+            box.blockSignals(True)
+            box.setChecked(name in names)
+            box.blockSignals(False)
+        self.on_toggle()
+
+
+def trace_text(cfg):
+    """Onay penceresi için: ölçülecek trace'ler."""
+    return ", ".join(cfg.selected_traces) if cfg.selected_traces else "VNA'daki mevcut trace'ler (deney başında okunur)"
 
 
 class KindPicker(QtWidgets.QWidget):
@@ -983,9 +1050,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.kind_stack.addWidget(sub)
             self.kind_pages[kind] = sub
         lv.addWidget(self.kind_box)
-        box = QtWidgets.QGroupBox("VNA (temel — diğerleri: Ayarlar → VNA; trace'ler VNA'dan okunur)")
+        box = QtWidgets.QGroupBox("VNA (temel — diğerleri: Ayarlar → VNA)")
         form = QtWidgets.QFormLayout(box)
-        for name in BASIC_VNA:
+        for name in BASIC_VNA + ["selected_traces"]:
             self.add_field(form, name)
         lv.addWidget(box)
         lv.addStretch(1)
@@ -1078,8 +1145,8 @@ class MainWindow(QtWidgets.QMainWindow):
         """Bir ayar satırı: ad + ? + ↺ ve uygun giriş kutusu. Değişince: kopyalar eşitlenir, kontrol, ön izleme."""
         mark = help_label(name)
         mark.reset.clicked.connect(lambda: self.reset_field(name))
-        if name == "field_segments_oe":
-            widget = SegmentTable()
+        if name in ("field_segments_oe", "selected_traces"):
+            widget = SegmentTable() if name == "field_segments_oe" else TraceGrid()
             widget.changed.connect(lambda n=name: self.field_changed(n))
             form.addRow(mark)
             form.addRow(widget)
@@ -1341,6 +1408,8 @@ class MainWindow(QtWidgets.QMainWindow):
         for widget in self.inputs[name]:
             if isinstance(widget, SegmentTable):
                 widget.set_value(value, axis_order)
+            elif isinstance(widget, TraceGrid):
+                widget.set_value(value)
             elif isinstance(widget, QtWidgets.QCheckBox):
                 widget.setChecked(bool(value))
             elif isinstance(widget, QtWidgets.QComboBox):
@@ -1383,7 +1452,7 @@ class MainWindow(QtWidgets.QMainWindow):
         default = getattr(self.defaults, name)
         shown = widget.text() if isinstance(widget, QtWidgets.QLineEdit) else ""
         try:
-            if isinstance(widget, SegmentTable):
+            if isinstance(widget, (SegmentTable, TraceGrid)):
                 return widget.value()
             if isinstance(widget, QtWidgets.QCheckBox):
                 return widget.isChecked()
@@ -1587,6 +1656,25 @@ class MainWindow(QtWidgets.QMainWindow):
             "\n\nDevam edersen onun trace'leri silinir ve ayarları değişir; LabVIEW'den biri ölçüm alıyorsa "
             "işi bozulur. Önce sor!\n\nYine de devam edilsin mi?",
             QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No) == QtWidgets.QMessageBox.Yes
+
+    def trace_delete_warning(self, items):
+        """Trace seçilmiş bir iş varsa VNA'daki mevcut trace'ler silinecek: onay penceresine ne silineceği yazılır."""
+        wanted = next((i["cfg"].selected_traces for i in items
+                       if i["label"] in sweeps.KINDS and i["cfg"].selected_traces), None)
+        if not wanted:
+            return ""
+        try:
+            existing = sorted(self.vna.catalog()) if self.vna is not None else None
+        except Exception as error:
+            print("VNA trace listesi okunamadı:", error)
+            existing = None
+        if existing is None:
+            return ("\n\n⚠ Deney başında VNA'daki BÜTÜN trace'ler silinip seçilenler kurulacak "
+                    "(VNA'da şu an ne olduğu okunamadı).")
+        if not existing or existing == sorted(wanted):
+            return ""
+        return (f"\n\n⚠ VNA'daki şu trace'ler SİLİNECEK: {', '.join(existing)}\n"
+                "(LabVIEW / ön panelde biri kullanıyorsa önce ona sor.)")
 
     def watch_vna(self, vna):
         """Bağlıyken ve deney yokken 20 s'de bir VNA'yı (ayar değiştirmeden) okur; bizim bildiğimiz halden
@@ -2011,9 +2099,9 @@ class MainWindow(QtWidgets.QMainWindow):
         answer = QtWidgets.QMessageBox.question(
             self, "Deneyi başlat",
             f"{summary(item['label'], cfg)}\n\n{sweeps.count_points(cfg, kind)} nokta, en az ≈ "
-            f"{sweeps.format_duration(sweeps.estimate_s(cfg, kind))}\nTrace'ler: VNA'daki mevcut trace'ler (deney başında okunur)\n"
+            f"{sweeps.format_duration(sweeps.estimate_s(cfg, kind))}\nTrace'ler: {trace_text(cfg)}\n"
             f"VNA: {cfg.center_ghz} GHz ± {cfg.span_ghz / 2} GHz, {cfg.points} nokta, {cfg.ifbw_hz} Hz IFBW"
-            f"{self.limit_warning([item])}{queue_note}\n\nBaşlatılsın mı?")
+            f"{self.trace_delete_warning([item])}{self.limit_warning([item])}{queue_note}\n\nBaşlatılsın mı?")
         if answer != QtWidgets.QMessageBox.Yes:
             return
         cfg.save(LAST_CONFIG)
@@ -2460,11 +2548,13 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         if any(i["label"] in sweeps.KINDS for i in pending) and not self.vna_free_for("Kuyruğu başlat"):
             return
-        lines = "\n".join(f"{n}. {item_text(i)}" for n, i in enumerate(pending, start=1))
+        lines = "\n".join(f"{n}. {item_text(i)}" + (f"\n     Trace'ler: {trace_text(i['cfg'])}"
+                                                     if i["label"] in sweeps.KINDS else "")
+                           for n, i in enumerate(pending, start=1))
         answer = QtWidgets.QMessageBox.question(
             self, "Kuyruğu başlat",
             f"{len(pending)} iş sırayla çalışacak. Bir iş hata verir ya da ABORT edilirse kuyruk durur.\n\n"
-            f"{lines}{self.limit_warning(pending)}\n\nBaşlatılsın mı?")
+            f"{lines}{self.trace_delete_warning(pending)}{self.limit_warning(pending)}\n\nBaşlatılsın mı?")
         if answer != QtWidgets.QMessageBox.Yes:
             return
         self.queue_arm.setChecked(False)
@@ -2902,6 +2992,8 @@ def main():
     startup(f"python {sys.version.split()[0]} | {sys.executable} | Qt {QtCore.qVersion()}")
     app = QtWidgets.QApplication(sys.argv)
     app.setStyleSheet(STYLE)
+    app.no_wheel = NoWheel(app)
+    app.installEventFilter(app.no_wheel)
     # İki kez çift tıklanırsa iki GUI aynı mıknatısa/VNA'ya komut göndermesin.
     lock = QtCore.QLockFile(os.path.join(HERE, "gui.lock"))
     lock.setStaleLockTime(0)       # sadece PID'e bak (çökmüş kopyanın kilidi otomatik kalkar), yaşa bakma
