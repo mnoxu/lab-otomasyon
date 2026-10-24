@@ -883,15 +883,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.page_manual = self.build_manual()
         self.viewer = Viewer(HERE)
         self.viewer.setWindowFlags(Qt.Widget)       # ayrı pencere değil, sekmenin içinde
-        self.history = HistoryPage(self.view_file, self.history_folder)
+        self.history_page = HistoryPage(self.view_file, self.history_folder)
         self.page_settings = self.build_settings()
         for page, title in ((self.page_home, "Ana Sayfa"), (self.page_experiment, "Deney"),
                             (self.plots, "Grafikler"), (self.page_queue, "Kuyruk"), (self.page_manual, "Manuel"),
-                            (self.viewer, "Veri"), (self.history, "Geçmiş"), (self.page_settings, "Ayarlar")):
+                            (self.viewer, "Veri"), (self.history_page, "Geçmiş"), (self.page_settings, "Ayarlar")):
             self.main_tabs.addTab(page, title)
         # Geçmiş sekmesine her geçişte klasör yeniden taranır (yeni biten ölçümler, başka yerden eklenen notlar)
         self.main_tabs.currentChanged.connect(
-            lambda i: self.history.load() if self.main_tabs.widget(i) is self.history else None)
+            lambda i: self.history_page.load() if self.main_tabs.widget(i) is self.history_page else None)
 
         menu = self.menuBar().addMenu("Dosya")
         menu.addAction("Ayar yükle…", self.load_config).setShortcut(QtGui.QKeySequence.Open)    # Ctrl+O
