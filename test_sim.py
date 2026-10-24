@@ -432,6 +432,8 @@ def test_history(tmp):
     assert new_e["kind"] == "field" and new_e["note"] == "kablo oynadı" and new_e["cfg_note"] == "yeni kablo"
     assert old_e["kind"] == "power" and old_e["note"] == ""
     assert gecmis.matches(new_e, "yig-3 KABLO") and not gecmis.matches(old_e, "kablo")
+    assert gecmis.diff({"a": 1, "b": 2, "data_file": "x"}, {"a": 1, "b": 3, "c": 0, "data_file": "y"}) == \
+        [("b", 2, 3), ("c", None, 0)]
     curves = series_curves([(1, new_e["path"], {**new_e["cfg"], "series_params": [], "_label": "dün"})])
     assert curves[0]["label"] == "dün" and "error" not in curves[0], curves[0]
     print("OK history + notes")

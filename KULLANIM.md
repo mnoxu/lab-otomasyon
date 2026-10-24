@@ -52,7 +52,7 @@ attoDRY `192.168.1.1`, VNA `10.1.13.62`. Adresler değişirse kodu değil, GUI'd
 
 | Sekme | Ne var |
 |---|---|
-| **Ana Sayfa** | Kriyostat şeması (her parça kendi sıcaklığıyla etiketli; renk: mavi soğuk → kırmızı sıcak), 3B alan göstergesi (X-Y-Z'de alan oku, \|B\|, θ, φ ve son yönlerin pembe izi), büyük göstergeler (Sample T, Mıknatıs T, \|B\|, RF), Setpoint/VTI/Isıtıcı/Bx/By/Bz, alarmlar, **Şu an** (adım şeridi) ve son 3 saatin sıcaklık grafiği. Sadece bakmak için; ayar yok. |
+| **Ana Sayfa** | Kriyostat şeması (her parça kendi sıcaklığıyla etiketli; renk: mavi soğuk → kırmızı sıcak), 3B alan göstergesi (X-Y-Z'de alan oku, \|B\|, θ, φ ve son yönlerin pembe izi), büyük göstergeler (Sample T, Mıknatıs T, \|B\|, RF), Setpoint/VTI/Isıtıcı/Bx/By/Bz, alarmlar, **Şu an** (adım şeridi) ve sıcaklık grafiği (sağ üstteki listeden: son 3 saat, 24 saat ya da 7 gün; uzun aralıklar kriyostat kayıt defterinden okunur). Sadece bakmak için; ayar yok. |
 | **Deney** | Üstte deney türü butonları → numune → o deneyin ayarları → temel VNA (merkez, span, nokta, IFBW, güç). Sağda: hazır ayar, ön izleme, **ARM + START**, **+ Kuyruğa ekle**, **Seri üret…**, son ölçümü aç. |
 | **Grafikler** | Canlı trace, harita ve rezonans takibi. |
 | **Kuyruk** | Sıradaki işler, ▲▼ Sil, **ARM + KUYRUĞU BAŞLAT**. |
@@ -134,6 +134,10 @@ adım 100 Oe, ince adım 20 Oe):
 - **Adım şeridi** hangi aşamada olunduğunu gösterir, yanında canlı detay yazar
   (`1.712 → 1.650 K | lock 2/3`, `termal denge: 18 s`, `Z +9.98 → +10.00 Oe | stable 3/3` …).
 - **İlerleme çubuğu** ve kalan süre en üstteki şeritte (her sekmede); adım şeridi **Ana Sayfa**'da.
+  Kalan süre son 10 noktanın gerçek süresinden hesaplanır (başlangıçtaki bekleme şişirmez); yanında **bitiş saati**,
+  kuyrukta başka iş varsa **kuyruk bitişi** de yazar.
+- **Alan rampası** sürerken adım şeridinde ilerleme ve kalan süre görünür:
+  `Z +4000 → +0 Oe | rampa ▓▓▓▓▓▓░░░░ %60 | ~2 dk kaldı` (rampa ~40 Oe/s).
 - **⏸ PAUSE:** o anki nokta bitince bekler; tekrar bas → devam. Duraklarken alan, sıcaklık ve
   **RF açık** olduğu gibi kalır.
 - **■ ABORT** (ya da **F12**): mevcut bekleme biter bitmez durur → bütün eksenler 0 Oe → RF OFF. Kuyruk varsa o da durur.
@@ -230,6 +234,10 @@ deney, seri, durum (✅ bitti / ❌ hata / ■ abort), süre, nokta sayısı, no
   yeni kuyruk başlatılabilir). Boş bırakılan not yazılmaz; **Sonra** → Geçmiş sekmesinden eklersin.
 - Sonuç ve not, veri dosyasının yanındaki `<ad>_sonuc.json`'da durur (klasörü taşısan da veriyle gider).
   Bu özellikten önceki ölçümler **? (eski)** görünür; onlara da not yazabilirsin.
+- **Bu ayarlarla tekrar ölç**: seçili ölçümün deney türü ve bütün ayarları Deney formuna gelir (dosya adı boşaltılır,
+  seri bilgisi silinir). Formu kontrol et, sonra START ya da kuyruğa ekle.
+- **Ayarları karşılaştır…**: Ctrl ile **iki** ölçüm seç → hangi ayarların farklı olduğu yan yana tabloda
+  ("dün neden farklı çıktı?").
 
 ## 8. Manuel sekmesi (deney yokken)
 
@@ -268,6 +276,9 @@ doldurur. Dosya yoksa ya da token boşsa Telegram kapalıdır, program normal ç
 bu sayıyı `lab/gizli.py` içindeki `CHAT_IDS = [...]` listesine ekle → programı yeniden aç.
 Listede olmayanların komutları **çalıştırılmaz**.
 
+**Ara rapor:** deney sürerken her deney yarıya (%50) gelince bir kez ve **Ayarlar → Alarmlar → Telegram ara raporu**
+kadar saatte bir (varsayılan 2 saat, 0 = kapalı) durum + canlı grafik gelir.
+
 **Kendiliğinden gelen mesajlar** (simülasyonda başında `[SİM]` yazar):
 
 | Ne zaman | Mesaj |
@@ -286,7 +297,7 @@ Listede olmayanların komutları **çalıştırılmaz**.
 | `/durum` | Sıcaklıklar, alan, RF, çalışan iş, adım, kalan süre, alarmlar |
 | `/kuyruk` | Kuyruktaki işler ve durumları |
 | `/grafik` | Canlı ölçüm grafiğinin resmi |
-| `/sicaklik` | Son 3 saatin sıcaklık grafiği |
+| `/sicaklik` | Ana Sayfa'daki sıcaklık grafiği (seçili aralıkla) |
 | `/log` | Log'un son 30 satırı |
 | `/pause` · `/devam` | Duraklat / sürdür |
 | `/abort` | Deneyi durdurur: alan 0, RF OFF (onay sormaz) |

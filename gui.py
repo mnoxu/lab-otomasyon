@@ -90,6 +90,29 @@ def keep_awake(on):
         print("Uyku engeli ayarlanamadı:", error)
 
 
+def read_hk(folder, since, max_points=4000):
+    """Kriyostat kayıt defterinden (kriyostat_log/GÜN.csv) since (unix s) sonrası: [(t, sample, vti, magnet)].
+    Çok satır varsa eşit aralıkla seyreltir (grafik için)."""
+    rows, now = [], time.time()
+    for days_ago in range(int((now - since) // 86400) + 1, -1, -1):
+        path = os.path.join(folder, time.strftime("%Y-%m-%d", time.localtime(now - days_ago * 86400)) + ".csv")
+        try:
+            with open(path, encoding="utf-8") as f:
+                header = f.readline().strip().split(",")
+                cols = [header.index(c) for c in ("unix", "sample_K", "vti_K", "magnet_K")]
+                for line in f:
+                    v = line.split(",")
+                    try:
+                        row = tuple(float(v[k]) if v[k] else float("nan") for k in cols)
+                    except (ValueError, IndexError):
+                        continue                   # yarım / bozuk satır
+                    if row[0] >= since:
+                        rows.append(row)
+        except (OSError, ValueError):
+            continue                               # o gün kayıt yok
+    return rows[::max(1, len(rows) // max_points)]
+
+
 def item_text(item):
     """Kuyruk satırı: deney özeti ya da yardımcı adım."""
     if item["label"] in sweeps.QUEUE_STEPS:
@@ -854,6 +877,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.atto = self.vna = None
         self.worker = None
         self.history = []          # (t, sample, vti, magnet)
+        self.hk_rows, self.hk_loaded = [], 0.0     # uzun dönem grafik: kayıt defterinden okunan
+        self.point_times = []      # bu işteki noktaların zamanı (kalan süre tahmini)
+        self.report_half, self.report_at = False, 0.0       # Telegram ara raporu
         self.run_start = None
         self.log_file = None       # deney sırasında <veri>_log.txt
         self.rf_on = None          # son bilinen RF durumu; GUI thread'i VISA'yı periyodik sorgulamaz
@@ -957,7 +983,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.page_manual = self.build_manual()
         self.viewer = Viewer(HERE)
         self.viewer.setWindowFlags(Qt.Widget)       # ayrı pencere değil, sekmenin içinde
-        self.history_page = HistoryPage(self.view_file, self.history_folder)
+        self.history_page = HistoryPage(self.view_file, self.history_folder, self.reuse_settings)
         self.page_settings = self.build_settings()
         for page, title in ((self.page_home, "Ana Sayfa"), (self.page_experiment, "Deney"),
                             (self.plots, "Grafikler"), (self.page_queue, "Kuyruk"), (self.page_manual, "Manuel"),
@@ -1106,7 +1132,14 @@ class MainWindow(QtWidgets.QMainWindow):
         b.addWidget(self.steps)
         v.addWidget(box)
 
-        self.p_hist = pg.PlotWidget(axisItems={"bottom": pg.DateAxisItem()}, title="Sıcaklık geçmişi (3 saat)")
+        self.hist_range = QtWidgets.QComboBox()
+        for text, seconds in (("Son 3 saat", HISTORY_S), ("Son 24 saat", 86400), ("Son 7 gün", 7 * 86400)):
+            self.hist_range.addItem(t(text), seconds)
+        self.hist_range.setToolTip(t("3 saatten uzun aralıklar kriyostat kayıt defterinden (kriyostat_log) okunur, "
+                                     "5 dakikada bir yenilenir."))
+        self.hist_range.currentIndexChanged.connect(lambda _: self.draw_history(reload=True))
+        v.addWidget(self.hist_range, 0, Qt.AlignRight)
+        self.p_hist = pg.PlotWidget(axisItems={"bottom": pg.DateAxisItem()}, title="Sıcaklık geçmişi")
         self.p_hist.setLabel("left", "T (K)")
         self.p_hist.showGrid(x=True, y=True, alpha=0.2)
         self.p_hist.addLegend(offset=(10, 10))
@@ -2110,10 +2143,21 @@ class MainWindow(QtWidgets.QMainWindow):
             self.history.append((now, sample, vti, magnet))
             while self.history and self.history[0][0] < now - HISTORY_S:
                 self.history.pop(0)
-            h = np.array(self.history)
-            self.c_sample.setData(h[:, 0], h[:, 1])
-            self.c_vti.setData(h[:, 0], h[:, 2])
-            self.c_magnet.setData(h[:, 0], h[:, 3])
+            self.draw_history()
+
+    def draw_history(self, reload=False):
+        """Ana Sayfa sıcaklık grafiği: 3 saat bellekten, daha uzunu kayıt defterinden (5 dk'da bir yeniden okunur)."""
+        span, now = self.hist_range.currentData(), time.time()
+        if span <= HISTORY_S:
+            rows = [r for r in self.history if r[0] >= now - span]
+        else:
+            if reload or now - self.hk_loaded > 300:
+                self.hk_loaded, self.hk_rows = now, read_hk(HK_DIR, now - span)
+            rows = self.hk_rows
+        h = np.array(rows, dtype=float).reshape(-1, 4)
+        self.c_sample.setData(h[:, 0], h[:, 1])
+        self.c_vti.setData(h[:, 0], h[:, 2])
+        self.c_magnet.setData(h[:, 0], h[:, 3])
 
     # ------------------------------------------------------------------ araçlar
 
@@ -2634,6 +2678,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.main_tabs.setCurrentWidget(self.viewer)
         self.viewer.open(path)
 
+    def reuse_settings(self, entry):
+        """Geçmiş → 'Bu ayarlarla tekrar ölç': ölçümün türü ve ayarları forma (yeni dosya adı, seri değil)."""
+        cfg = Config.from_dict(entry["cfg"])
+        cfg.data_file, cfg.series, cfg.series_index, cfg.series_params = "", "", 0, []
+        label = gecmis.KIND_NAMES.get(entry["kind"])
+        if label in sweeps.KINDS:
+            self.kind.setCurrentText(label)
+        self.set_config(cfg)
+        self.main_tabs.setCurrentWidget(self.page_experiment)
+        print(f">>> Ayarlar geçmişten forma yüklendi: {os.path.basename(entry['path'])}"
+              + ("" if label in sweeps.KINDS else " (deney türü bilinmiyor; formdaki tür kaldı)"))
+
     def history_folder(self):
         try:
             folder = self.read_field("output_dir")
@@ -2709,6 +2765,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.set_job(f"İş {n}/{len(self.active_items)}: {item['label']}")
         self.refresh_queue()
         self.run_start = time.monotonic()
+        self.point_times, self.report_half, self.report_at = [], False, time.monotonic()
         if not path:                 # yardımcı adım: veri dosyası ve grafik yok
             self.progress.setRange(0, 0)       # belirsiz ilerleme (kayan çubuk)
             return
@@ -2808,6 +2865,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self, "Manuel" if manual else "Deney", message)
 
     def on_point(self, info):
+        self.point_times.append(time.monotonic())
         self.plots.add_point(info)
         self.progress.setMaximum(info["total"])
         self.progress.setValue(info["index"])
@@ -2821,9 +2879,41 @@ class MainWindow(QtWidgets.QMainWindow):
         text = f"Geçen: {sweeps.format_elapsed(elapsed)}"
         if self.plots.points:
             last = self.plots.points[-1]
-            remaining = elapsed / last["index"] * (last["total"] - last["index"])
-            text += f" | Kalan ≈ {remaining / 60:.1f} min | Nokta {last['index']}/{last['total']}"
+            # Nokta başı süre: son 10 noktanın ortancası (başlangıçtaki sıcaklık / rampa beklemesi şişirmesin);
+            # az nokta varken baştan beri ortalama. ponytail: ortanca, eksen değişimindeki uzun rampayı yok sayar.
+            times = self.point_times[-11:]
+            per = float(np.median(np.diff(times))) if len(times) >= 3 else elapsed / max(1, last["index"])
+            remaining = per * max(0, last["total"] - last["index"])
+            text += (f" | Kalan ≈ {sweeps.format_duration(remaining)} (bitiş {self.clock_at(remaining)})"
+                     f" | Nokta {last['index']}/{last['total']}")
+            rest = [i for i in self.active_items if i["status"] == "bekliyor"]
+            if rest:
+                try:
+                    text += f" | kuyruk bitişi ≈ {self.clock_at(remaining + sum(item_estimate(i) for i in rest))}"
+                except Exception:
+                    pass
+            self.telegram_report(last)
         self.eta.setText(text)
+
+    @staticmethod
+    def clock_at(seconds):
+        """Şu andan seconds sonrası: '14:35', başka güne düşerse '25.10 02:10'."""
+        at = time.localtime(time.time() + seconds)
+        return time.strftime("%H:%M" if at.tm_yday == time.localtime().tm_yday else "%d.%m %H:%M", at)
+
+    def telegram_report(self, last):
+        """Deney sürerken: yarıda bir kez + her telegram_report_h saatte bir durum ve canlı grafik."""
+        if not notify.TOKEN or self.manual_job or not self.current or not self.current.get("path"):
+            return
+        why = None
+        if not self.report_half and 2 * last["index"] >= last["total"]:
+            self.report_half, why = True, "%50"
+        hours = self.alarm_cfg.telegram_report_h or 0
+        if hours > 0 and time.monotonic() - self.report_at >= hours * 3600:
+            why = why or f"{hours:g} saatlik"
+        if why:
+            self.report_at = time.monotonic()
+            self.send_plot(self.plots, [], f"📊 Ara rapor ({why})\n{self.status_text()}"[:1000])
 
     def disk_problem(self, items):
         """Yer yetmeyecekse açıklama döner (tahmin x1.5 + 200 MB pay); yetiyorsa None."""
@@ -2989,7 +3079,7 @@ class MainWindow(QtWidgets.QMainWindow):
             else:
                 notify.reply(chat_id, "Henüz ölçüm grafiği yok.")
         elif command == "sicaklik":
-            self.send_plot(self.p_hist, [chat_id], "Sıcaklık geçmişi (3 saat)")
+            self.send_plot(self.p_hist, [chat_id], f"Sıcaklık geçmişi ({self.hist_range.currentText()})")
         elif command == "log":
             notify.reply(chat_id, "\n".join(self.log.toPlainText().splitlines()[-30:]) or "Log boş.")
         elif command == "pause":

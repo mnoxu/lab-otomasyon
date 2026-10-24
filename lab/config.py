@@ -105,6 +105,7 @@ class Config:
     alarm_abort: bool = False            # alarm olunca çalışan deneyi ABORT et
     alarm_sound: bool = True
     housekeeping_period_s: float = 10.0  # kriyostat_log/*.csv yazma periyodu
+    telegram_report_h: float = 2.0       # deney sürerken Telegram ara raporu (saat); 0 = kapalı
 
     # --- Çıktı ---
     output_dir: str = os.path.join(os.path.expanduser("~"), "Documents", "olcumler")
@@ -173,7 +174,7 @@ GROUPS = {
                  "field_timeout_s", "axis_hard_limit_oe", "total_field_limit_oe",
                  "magnet_temp_max_k", "magnet_temp_max_rise_k"],
     "Alarmlar": ["alarm_sample_max_k", "alarm_magnet_max_k", "alarm_vti_max_k", "alarm_stale_s",
-                 "alarm_abort", "alarm_sound", "housekeeping_period_s"],
+                 "alarm_abort", "alarm_sound", "housekeeping_period_s", "telegram_report_h"],
     "Bağlantı / Çıktı": ["atto_url", "atto_iface", "vna_address", "vna_timeout_ms", "vna_exclusive_lock",
                          "output_dir", "data_file"],
 }
@@ -209,6 +210,7 @@ LABELS = {
     "alarm_sample_max_k": "Sample maks. (K)", "alarm_magnet_max_k": "Mıknatıs maks. (K)",
     "alarm_vti_max_k": "VTI maks. (K)", "alarm_stale_s": "Veri gelmezse alarm",
     "alarm_abort": "Alarmda ABORT et", "alarm_sound": "Sesli alarm", "housekeeping_period_s": "Kayıt defteri aralığı",
+    "telegram_report_h": "Telegram ara raporu",
 }
 
 # Açılır liste olarak gösterilen alanlar
@@ -325,6 +327,8 @@ HELP = {
     "alarm_abort": "Açıksa herhangi bir alarmda çalışan deney ABORT edilir ve kuyruk durur.",
     "alarm_sound": "Alarm sürdükçe sesli uyarı ('Alarm sesini sustur' ile susturulabilir).",
     "housekeeping_period_s": "Kriyostat kayıt defterine (kriyostat_log/GÜN.csv) kaç saniyede bir satır yazılacağı.",
+    "telegram_report_h": "Deney sürerken kaç saatte bir Telegram'a durum + canlı grafik gönderileceği. 0 = kapalı. "
+                         "Ayrıca her deney yarıya (%50) gelince bir kez rapor gelir.",
 }
 
 # LabVIEW tarzı sayısal kontroller: alan -> (birim, min, max, ondalık, adım).
@@ -357,6 +361,7 @@ UNITS = {
     "power_step_db": ("dB", -30, 30, 2, 0.5), "power_readback_tol_db": ("dB", 0, 5, 2, 0.05),
     "power_settle_s": ("s", 0, 600, 1, 1), "max_source_power_dbm": ("dBm", -90, 20, 2, 1),
     "alarm_stale_s": ("s", 5, 3600, 0, 5), "housekeeping_period_s": ("s", 1, 3600, 0, 5),
+    "telegram_report_h": ("h", 0, 48, 1, 0.5),
 }
 
 

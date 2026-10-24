@@ -93,6 +93,12 @@ def scan(folder, depth=2):
     return entries
 
 
+def diff(a, b, ignore=("data_file",)):
+    """İki ölçümün ayar farkı (_config.json sözlükleri): [(ayar, a'daki, b'deki)]. Dosya adı hep farklı: atlanır."""
+    return [(k, a.get(k), b.get(k)) for k in dict.fromkeys([*a, *b])
+            if k not in ignore and a.get(k) != b.get(k)]
+
+
 def matches(entry, text):
     """Arama kutusu: numune, operatör, not, seri, dosya adında geçiyor mu (büyük/küçük harf fark etmez)."""
     text = text.strip().casefold()

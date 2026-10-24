@@ -428,7 +428,7 @@ class Experiment:
         Beklerken (güvenli kapanış dışında) mıknatıs sıcaklığına da bakar: rampa uzun sürebilir."""
         c = self.cfg
         hits, start, limit, guard_at = 0, time.monotonic(), c.field_timeout_s, 0.0
-        first = True
+        first, ramp_from = True, None
         while True:
             if time.monotonic() - start > limit:
                 raise TimeoutError(f"{axis} alanı {limit:.0f} s içinde {target_oe:g} Oe hedefine oturmadı "
@@ -442,10 +442,16 @@ class Experiment:
                 sleep(c.field_poll_s)
                 continue
             if first:
-                first, limit = False, ramp_timeout_s(c, actual, target_oe)
+                first, limit, ramp_from = False, ramp_timeout_s(c, actual, target_oe), actual
             error = actual - target_oe
             hits = hits + 1 if abs(error) <= c.field_tol_oe else 0
-            self.step("Alan", f"{axis} {actual:+.2f} → {target_oe:+.2f} Oe | stable {hits}/{c.field_stable_hits}")
+            if abs(error) > max(10 * c.field_tol_oe, 5.0):          # rampa sürüyor: ilerleme + kalan süre
+                done = 1 - abs(error) / max(abs(ramp_from - target_oe), abs(error))
+                bar = "▓" * round(10 * done) + "░" * (10 - round(10 * done))
+                self.step("Alan", f"{axis} {actual:+.0f} → {target_oe:+.0f} Oe | rampa {bar} %{100 * done:.0f} "
+                                  f"| ~{format_duration(abs(error) / RAMP_OE_PER_S)} kaldı")
+            else:
+                self.step("Alan", f"{axis} {actual:+.2f} → {target_oe:+.2f} Oe | stable {hits}/{c.field_stable_hits}")
             print(f"{axis} = {actual:+10.3f} Oe | target = {target_oe:+10.3f} Oe | err = {error:+8.3f} Oe | "
                   f"stable {hits}/{c.field_stable_hits}")
             if hits >= c.field_stable_hits:
@@ -919,6 +925,8 @@ def estimate_bytes(cfg, kind):
 
 def format_duration(seconds):
     minutes = int(round(seconds / 60))
+    if minutes < 1:
+        return "<1 dk"
     return f"{minutes} dk" if minutes < 60 else f"{minutes // 60} sa {minutes % 60} dk"
 
 

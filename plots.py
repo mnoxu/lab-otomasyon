@@ -13,6 +13,7 @@ from lab.analysis import (default_x, find_resonance, find_series, read_txt, seri
                           split_points, write_series_csv)
 from lab.vna import TRACE_DEFINITIONS, TRACE_FORMAT_INFO
 from lab import gecmis
+from lab.config import label as nice
 from lab.tema import col
 from lab.ceviri import t
 
@@ -535,9 +536,9 @@ class HistoryPage(QtWidgets.QWidget):
     COLUMNS = ["Tarih", "Numune", "Deney", "Seri", "Durum", "Süre", "Nokta", "Not (sonra)", "Ayar notu", "Dosya"]
     NOTE = 7
 
-    def __init__(self, open_in_viewer, get_folder):
+    def __init__(self, open_in_viewer, get_folder, load_settings):
         super().__init__()
-        self.open_in_viewer, self.get_folder = open_in_viewer, get_folder
+        self.open_in_viewer, self.get_folder, self.load_settings = open_in_viewer, get_folder, load_settings
         self.folder, self.entries, self.shown = "", [], []
         v = QtWidgets.QVBoxLayout(self)
         bar = QtWidgets.QHBoxLayout()
@@ -589,8 +590,15 @@ class HistoryPage(QtWidgets.QWidget):
         view.clicked.connect(lambda: self.double_clicked(self.table.currentRow(), 0))
         folder = QtWidgets.QPushButton("Klasörü aç")
         folder.clicked.connect(self.open_folder)
+        reuse = QtWidgets.QPushButton("Bu ayarlarla tekrar ölç")
+        reuse.setToolTip("Seçili ölçümün deney türünü ve bütün ayarlarını Deney formuna yükler (dosya adı boşaltılır). "
+                         "Başlatmadan önce formu kontrol edebilirsin.")
+        reuse.clicked.connect(self.reuse)
+        diff = QtWidgets.QPushButton("Ayarları karşılaştır…")
+        diff.setToolTip("Seçili İKİ ölçümün hangi ayarlarının farklı olduğunu yan yana gösterir (Ctrl ile iki satır seç).")
+        diff.clicked.connect(self.diff_settings)
         bottom.addWidget(self.info, 1)
-        for widget in (view, compare, folder):
+        for widget in (view, compare, diff, reuse, folder):
             bottom.addWidget(widget)
         v.addLayout(bottom)
 
@@ -674,6 +682,41 @@ class HistoryPage(QtWidgets.QWidget):
                    for n, e in enumerate(chosen, start=1)]
         self.compare_window = SeriesSummary(self.folder, self, entries=entries)      # modsuz
         self.compare_window.show()
+
+    def reuse(self):
+        entry = self.entry_at(self.table.currentRow())
+        if entry is None:
+            QtWidgets.QMessageBox.information(self, "Geçmiş", "Tablodan bir ölçüm seç.")
+            return
+        self.load_settings(entry)
+
+    def diff_settings(self):
+        rows = sorted({i.row() for i in self.table.selectedItems()})
+        chosen = [e for e in (self.entry_at(r) for r in rows) if e is not None]
+        if len(chosen) != 2:
+            QtWidgets.QMessageBox.information(self, "Ayarları karşılaştır",
+                                              "Tam iki ölçüm seç (ilkine tıkla, Ctrl basılıyken ikincisine tıkla).")
+            return
+        a, b = chosen
+        changes = gecmis.diff(a["cfg"], b["cfg"])
+        if not changes:
+            QtWidgets.QMessageBox.information(self, "Ayarları karşılaştır", "Ayarlar aynı (dosya adı hariç).")
+            return
+        show = lambda v: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle("Ayarları karşılaştır")
+        dialog.resize(900, min(140 + 32 * len(changes), 700))
+        table = QtWidgets.QTableWidget(len(changes), 3)
+        table.setHorizontalHeaderLabels(["Ayar", entry_label(a), entry_label(b)])
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
+        for r, (key, va, vb) in enumerate(changes):
+            for c, text in enumerate((f"{nice(key)}  ({key})", show(va), show(vb))):
+                table.setItem(r, c, QtWidgets.QTableWidgetItem(text))
+        QtWidgets.QVBoxLayout(dialog).addWidget(table)
+        dialog.show()                   # modsuz
+        self.diff_window = dialog
 
     def open_folder(self):
         from PySide6 import QtGui
