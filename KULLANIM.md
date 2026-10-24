@@ -399,6 +399,10 @@ LabVIEW tarafı bu notu okumaz; onlara VNA ekranındaki **KULLANIMDA** satırın
 
 ## 14. Küçük kolaylıklar
 
+**Tema** (**Ayarlar → Görünüm**): Sistem / Koyu / Açık / OLED. Programı kapatıp açınca uygulanır.
+Sistem, Windows'un koyu/açık ayarına uyar; OLED tam siyah zemindir. Seçim o bilgisayara kaydedilir (`pencere.ini`).
+Durum ışıkları, START/ABORT ve kriyostat şeması her temada aynı renktedir.
+
 **Ayar formu**
 - Her ayarın yanındaki mavi **?** → ne işe yaradığı, aralığı ve JSON'daki iç adı (ör. `target_temp_k`).
 - Varsayılandan **farklı** bir ayarın adı **sarı** olur, yanında **↺** çıkar; ↺ o ayarı varsayılana döndürür.

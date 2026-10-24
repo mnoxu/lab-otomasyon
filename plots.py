@@ -13,6 +13,7 @@ from lab.analysis import (default_x, find_resonance, find_series, read_txt, seri
                           split_points, write_series_csv)
 from lab.vna import TRACE_DEFINITIONS, TRACE_FORMAT_INFO
 from lab import gecmis
+from lab.tema import col
 
 RECENT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "son_dosyalar.json")
 
@@ -69,10 +70,10 @@ class SweepPlots(QtWidgets.QWidget):
         self.p_trace = pg.PlotWidget(title="Trace")
         self.p_trace.setLabel("bottom", "f (GHz)")
         self.p_trace.showGrid(x=True, y=True, alpha=0.2)
-        self.cursor = pg.InfiniteLine(angle=90, movable=True, pen=pg.mkPen("#f2c12e", width=1),
-                                      label="{value:.6f} GHz", labelOpts={"position": 0.95, "color": "#f2c12e"})
+        self.cursor = pg.InfiniteLine(angle=90, movable=True, pen=pg.mkPen(col("#f2c12e"), width=1),
+                                      label="{value:.6f} GHz", labelOpts={"position": 0.95, "color": col("#f2c12e")})
         self.cursor.sigPositionChanged.connect(self.update_readout)
-        self.res_line = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen("#ff6bd6", style=Qt.DashLine))
+        self.res_line = pg.InfiniteLine(angle=90, movable=False, pen=pg.mkPen(col("#ff6bd6"), style=Qt.DashLine))
 
         self.p_map = pg.PlotWidget(title="Harita")
         self.p_map.setLabel("left", "f (GHz)")
@@ -80,13 +81,13 @@ class SweepPlots(QtWidgets.QWidget):
         self.p_map.addItem(self.img)
         self.cbar = pg.ColorBarItem(colorMap=pg.colormap.get("viridis"), interactive=False)
         self.cbar.setImageItem(self.img, insert_in=self.p_map.getPlotItem())
-        self.map_res = pg.PlotDataItem(pen=None, symbol="o", symbolSize=4, symbolBrush="#ff6bd6")
+        self.map_res = pg.PlotDataItem(pen=None, symbol="o", symbolSize=4, symbolBrush=col("#ff6bd6"))
         self.p_map.addItem(self.map_res)
 
         self.p_res = pg.PlotWidget(title="Rezonans takibi")
         self.p_res.showGrid(x=True, y=True, alpha=0.2)
-        self.c_res = self.p_res.plot(pen=pg.mkPen("#ff6bd6", width=2), symbol="o", symbolSize=6,
-                                     symbolBrush="#ff6bd6")
+        self.c_res = self.p_res.plot(pen=pg.mkPen(col("#ff6bd6"), width=2), symbol="o", symbolSize=6,
+                                     symbolBrush=col("#ff6bd6"))
 
         bottom = QtWidgets.QSplitter(Qt.Horizontal)
         bottom.addWidget(self.p_map)
@@ -172,8 +173,8 @@ class SweepPlots(QtWidgets.QWidget):
             if i_sel - age >= 0:
                 p = self.points[i_sel - age]
                 self.p_trace.plot(p["freq_hz"] / 1e9, display_values(p["data"][name]),
-                                  pen=pg.mkPen((79, 227, 193, 140 - 25 * age)))
-        self.p_trace.plot(sel["freq_hz"] / 1e9, display_values(sel["data"][name]), pen=pg.mkPen("#4fe3c1", width=2))
+                                  pen=pg.mkPen((*pg.mkColor(col("#4fe3c1")).getRgb()[:3], 140 - 25 * age)))
+        self.p_trace.plot(sel["freq_hz"] / 1e9, display_values(sel["data"][name]), pen=pg.mkPen(col("#4fe3c1"), width=2))
         f = sel["freq_hz"] / 1e9
         if not (f[0] <= self.cursor.value() <= f[-1]):
             self.cursor.setValue(float((f[0] + f[-1]) / 2))

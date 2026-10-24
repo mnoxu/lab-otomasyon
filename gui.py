@@ -53,7 +53,8 @@ import pyqtgraph as pg
 from lab.config import Config, GROUPS, UNITS, HELP, CHOICES, SAMPLE_FIELDS, label as nice
 from lab.vna import Vna, TRACE_FORMAT_INFO, busy_reasons, note_text, snapshot_changes
 from lab.attodry import START_FUNC, HW_AXIS_MAX_OE, HW_VECTOR_MAX_OE, target_changes
-from lab import sweeps, notify, surum, gecmis
+from lab import sweeps, notify, surum, gecmis, tema
+from lab.tema import col, css
 from lab.analysis import find_series
 from plots import HistoryPage, NoteDialog, SeriesSummary, SweepPlots, Viewer
 
@@ -161,7 +162,7 @@ QTabBar::tab:selected { color: #ffffff; border-bottom: 2px solid #4fa3e3; }
 QTabBar::tab:hover { color: #d6dde6; }
 QPushButton, QToolButton { background: #252b33; border: 1px solid #323a44; border-radius: 5px; padding: 6px 12px; }
 QPushButton:hover, QToolButton:hover { background: #2f3740; border-color: #4a5563; }
-QPushButton:checked { background: #7a5a00; }
+QPushButton:checked { background: #7a5a00; color: white; }
 QPushButton:disabled, QToolButton:disabled { color: #4d555e; background: #1c2026; }
 QPushButton#start { background: #1f7a43; border-color: #2a9a57; font-weight: bold; color: white; }
 QPushButton#start:disabled { background: #1f2a23; color: #4d5e52; border-color: #26322a; }
@@ -281,7 +282,7 @@ def tip(name):
     if name in UNITS:
         unit, lo, hi = UNITS[name][:3]
         text += f"<br><i>Aralık: {lo:g} … {hi:g} {unit}</i>"
-    return f"<p><b>{nice(name)}</b><br>{text}<br><span style='color:#8a96a3'>ayar adı: {name}</span></p>" if text else ""
+    return css(f"<p><b>{nice(name)}</b><br>{text}<br><span style='color:#8a96a3'>ayar adı: {name}</span></p>") if text else ""
 
 
 class HelpIcon(QtWidgets.QLabel):
@@ -316,7 +317,7 @@ def help_label(name):
         h.addWidget(HelpIcon(tip(name)))
     w.reset = QtWidgets.QToolButton(text="↺")
     w.reset.setToolTip("Varsayılan değere döndür")
-    w.reset.setStyleSheet("padding:0 4px; color:#f2c12e;")
+    w.reset.setStyleSheet(css("padding:0 4px; color:#f2c12e;"))
     w.reset.hide()
     h.addWidget(w.reset)
     h.addStretch(1)
@@ -468,18 +469,18 @@ class TraceGrid(QtWidgets.QWidget):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(10)
         self.boxes = {}
-        for col, fmt in enumerate(TRACE_FORMAT_INFO, start=1):
+        for column, fmt in enumerate(TRACE_FORMAT_INFO, start=1):
             head = QtWidgets.QLabel(fmt, alignment=Qt.AlignCenter)
             head.setToolTip(TRACE_FORMAT_INFO[fmt]["description"])
-            grid.addWidget(head, 0, col)
+            grid.addWidget(head, 0, column)
         for row, parameter in enumerate(self.PARAMS, start=1):
             grid.addWidget(QtWidgets.QLabel(parameter), row, 0)
-            for col, fmt in enumerate(TRACE_FORMAT_INFO, start=1):
+            for column, fmt in enumerate(TRACE_FORMAT_INFO, start=1):
                 name = f"CH1_{parameter}_{fmt}"
                 box = QtWidgets.QCheckBox()
                 box.setToolTip(f"{name}: {parameter} {TRACE_FORMAT_INFO[fmt]['description']}")
                 box.toggled.connect(self.on_toggle)
-                grid.addWidget(box, row, col, alignment=Qt.AlignCenter)
+                grid.addWidget(box, row, column, alignment=Qt.AlignCenter)
                 self.boxes[name] = box
         self.status = QtWidgets.QLabel("", objectName="caption", wordWrap=True)
         grid.addWidget(self.status, len(self.PARAMS) + 1, 0, 1, len(TRACE_FORMAT_INFO) + 1)
@@ -488,7 +489,7 @@ class TraceGrid(QtWidgets.QWidget):
     def on_toggle(self, *_):
         n = len(self.value())
         self.status.setText("Hiçbiri seçili değil → VNA'daki mevcut trace'ler okunur." if not n else
-                            f"<span style='color:#ff6b6b'>{n} seçili, en fazla 8!</span>" if n > 8 else
+                            css(f"<span style='color:#ff6b6b'>{n} seçili, en fazla 8!</span>") if n > 8 else
                             f"{n}/8 seçili → deney başında VNA'daki trace'ler silinip bunlar kurulur.")
         self.changed.emit()
 
@@ -564,8 +565,8 @@ class StepStrip(QtWidgets.QFrame):
         for step, label in self.labels.items():
             active = step == name
             color = "#7a5a00" if active and step == "Duraklatıldı" else \
-                "#8a1d1d" if active and step == "Güvenli kapanış" else "#1f7a43" if active else "#1e2329"
-            label.setStyleSheet(f"background:{color}; color:{'#ffffff' if active else '#5d6670'};"
+                "#8a1d1d" if active and step == "Güvenli kapanış" else "#1f7a43" if active else col("#1e2329")
+            label.setStyleSheet(f"background:{color}; color:{'white' if active else col('#5d6670')};"
                                 f"padding:3px; border-radius:3px; font-weight:{'bold' if active else 'normal'};")
         self.detail.setText(detail)
 
@@ -714,13 +715,13 @@ class FieldView(QtWidgets.QWidget):
 
     def paintEvent(self, _):
         p = scaled_painter(self, self.W, self.H)
-        dashed = lambda color, w=1.0: QtGui.QPen(QtGui.QColor(color), w, Qt.DashLine)
+        dashed = lambda color, w=1.0: QtGui.QPen(QtGui.QColor(col(color)), w, Qt.DashLine)
         p.setFont(QtGui.QFont("Segoe UI", 9))
 
         # Ekvator (XY düzlemi) ve dikey çember: derinlik hissi
         for circle in ([(np.cos(t), np.sin(t), 0) for t in np.linspace(0, 2 * np.pi, 73)],
                        [(np.cos(t), -np.cos(t), np.sin(t) * 1.414) for t in np.linspace(0, 2 * np.pi, 73)]):
-            p.setPen(QtGui.QPen(QtGui.QColor("#262d36"), 1))
+            p.setPen(QtGui.QPen(QtGui.QColor(col("#262d36")), 1))
             p.drawPolyline([self.P(np.array(v) / np.linalg.norm(v)) for v in circle])
 
         # Eksenler: pozitif yön parlak + etiket, negatif yön soluk
@@ -728,17 +729,17 @@ class FieldView(QtWidgets.QWidget):
             neg = tuple(-u for u in unit)
             p.setPen(dashed("#2f3742"))
             p.drawLine(self.C, self.P(neg))
-            p.setPen(QtGui.QPen(QtGui.QColor("#5d6670"), 1.5))
+            p.setPen(QtGui.QPen(QtGui.QColor(col("#5d6670")), 1.5))
             p.drawLine(self.C, self.P(unit, 1.08))
             label = self.P(unit, 1.2)
-            p.setPen(QtGui.QColor("#b8c2cc"))
+            p.setPen(QtGui.QColor(col("#b8c2cc")))
             p.drawText(QtCore.QRectF(label.x() - 10, label.y() - 9, 20, 18), Qt.AlignCenter, name)
 
         bx, by, bz = self.b
         mag, theta, phi = sweeps.cartesian_to_spherical_oe(bx, by, bz)
         # İz: son yönler
         for k, u in enumerate(self.trail[:-1]):
-            color = QtGui.QColor("#ff6bd6")
+            color = QtGui.QColor(col("#ff6bd6"))
             color.setAlpha(40 + int(150 * k / max(1, len(self.trail) - 1)))
             p.setPen(Qt.NoPen)
             p.setBrush(color)
@@ -750,20 +751,20 @@ class FieldView(QtWidgets.QWidget):
             p.setPen(dashed("#7a4a70"))             # XY düzlemine iz düşümü: derinlik ipucu
             p.drawLine(self.C, foot)
             p.drawLine(foot, tip)
-            p.setPen(QtGui.QPen(QtGui.QColor("#ff6bd6"), 3.5, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QtGui.QPen(QtGui.QColor(col("#ff6bd6")), 3.5, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(self.C, tip)
             angle = np.arctan2(tip.y() - self.C.y(), tip.x() - self.C.x())
             head = [tip] + [QtCore.QPointF(tip.x() - 13 * np.cos(angle + d), tip.y() - 13 * np.sin(angle + d))
                             for d in (0.42, -0.42)]
-            p.setBrush(QtGui.QColor("#ff6bd6"))
+            p.setBrush(QtGui.QColor(col("#ff6bd6")))
             p.drawPolygon(head)
             info = f"|B| = {mag:.1f} Oe     θ = {theta:.1f}°     φ = {phi:.1f}°"
         else:
             p.setPen(Qt.NoPen)
-            p.setBrush(QtGui.QColor("#5d6670"))
+            p.setBrush(QtGui.QColor(col("#5d6670")))
             p.drawEllipse(self.C, 4, 4)
             info = "|B| ≈ 0 Oe (alan yok)"
-        p.setPen(QtGui.QColor("#d6dde6"))
+        p.setPen(QtGui.QColor(col("#d6dde6")))
         p.setFont(QtGui.QFont("Consolas", 10))
         p.drawText(QtCore.QRectF(0, self.H - 28, self.W, 22), Qt.AlignCenter, info)
         p.end()
@@ -927,7 +928,7 @@ class MainWindow(QtWidgets.QMainWindow):
         h.addWidget(self.progress)
         h.addWidget(self.eta, 1)
         mode = QtWidgets.QLabel("SİMÜLASYON" if SIM else "GERÇEK CİHAZ")
-        mode.setStyleSheet(f"background:{'#7a5a00' if SIM else '#1f4f7a'}; font-weight:bold;"
+        mode.setStyleSheet(f"background:{'#7a5a00' if SIM else '#1f4f7a'}; color:white; font-weight:bold;"
                            " padding:4px 10px; border-radius:4px;")
         h.addWidget(mode)
         self.btn_version = QtWidgets.QPushButton("Sürüm: kontrol ediliyor…")
@@ -1005,14 +1006,14 @@ class MainWindow(QtWidgets.QMainWindow):
         vna_box = QtWidgets.QGroupBox("VNA")
         vb = QtWidgets.QVBoxLayout(vna_box)
         self.vna_state = QtWidgets.QLabel("Bağlı değil")
-        self.vna_state.setStyleSheet("font-weight:bold; font-size:11pt; color:#8a96a3;")
+        self.vna_state.setStyleSheet(css("font-weight:bold; font-size:11pt; color:#8a96a3;"))
         self.vna_info = QtWidgets.QLabel("", objectName="caption", wordWrap=True)
         self.vna_info.setTextFormat(Qt.PlainText)
         vb.addWidget(self.vna_state)
         vb.addWidget(self.vna_info)
         right.addWidget(vna_box)
         self.alarm_text = QtWidgets.QLabel("", wordWrap=True)
-        self.alarm_text.setStyleSheet("color:#ff3b3b; font-weight:bold; font-size:12pt;")
+        self.alarm_text.setStyleSheet(css("color:#ff3b3b; font-weight:bold; font-size:12pt;"))
         self.btn_mute = QtWidgets.QPushButton("Alarm sesini sustur")
         self.btn_mute.clicked.connect(lambda: setattr(self, "alarm_muted", True))
         self.btn_mute.hide()
@@ -1036,9 +1037,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.p_hist.setLabel("left", "T (K)")
         self.p_hist.showGrid(x=True, y=True, alpha=0.2)
         self.p_hist.addLegend(offset=(10, 10))
-        self.c_sample = self.p_hist.plot(name="Sample", pen=pg.mkPen("#4fe3c1", width=2), connect="finite")
-        self.c_vti = self.p_hist.plot(name="VTI", pen=pg.mkPen("#f2c12e", width=1), connect="finite")
-        self.c_magnet = self.p_hist.plot(name="Magnet", pen=pg.mkPen("#ff6b6b", width=1), connect="finite")
+        self.c_sample = self.p_hist.plot(name="Sample", pen=pg.mkPen(col("#4fe3c1"), width=2), connect="finite")
+        self.c_vti = self.p_hist.plot(name="VTI", pen=pg.mkPen(col("#f2c12e"), width=1), connect="finite")
+        self.c_magnet = self.p_hist.plot(name="Magnet", pen=pg.mkPen(col("#ff6b6b"), width=1), connect="finite")
         v.addWidget(self.p_hist, 2)
         return page
 
@@ -1205,9 +1206,9 @@ class MainWindow(QtWidgets.QMainWindow):
             target = widget.table if isinstance(widget, SegmentTable) else widget
             if isinstance(target, (QtWidgets.QLineEdit, QtWidgets.QTableWidget)):
                 target.setStyleSheet(f"{type(target).__name__} {{ border: 1px solid #ff3b3b; }}" if error else "")
-                target.setToolTip(tip(name) + (f"<p style='color:#ff6b6b'>{error}</p>" if error else ""))
+                target.setToolTip(tip(name) + (css(f"<p style='color:#ff6b6b'>{error}</p>") if error else ""))
         for mark in self.marks.get(name, []):
-            mark.name_label.setStyleSheet("color:#f2c12e;" if changed else "")
+            mark.name_label.setStyleSheet(css("color:#f2c12e;") if changed else "")
             mark.reset.setVisible(changed)
         self.preview_timer.start()
 
@@ -1226,7 +1227,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.preview.setText(f"<b>{n} nokta</b>{adaptive} · en az ≈ {sweeps.format_duration(sweeps.estimate_s(cfg, kind))}"
                                  f" · ~{sweeps.estimate_bytes(cfg, kind) / 1e6:.0f} MB · {name}")
         except Exception as error:
-            self.preview.setText(f"<span style='color:#ff6b6b'>⚠ {error}</span>")
+            self.preview.setText(css(f"<span style='color:#ff6b6b'>⚠ {error}</span>"))
 
     def show_kind_tab(self, kind):
         """Deney sekmesinde sadece seçili deneyin ayarları görünür."""
@@ -1253,6 +1254,17 @@ class MainWindow(QtWidgets.QMainWindow):
             tabs.addTab(scroll, group)
         self.log = QtWidgets.QPlainTextEdit(readOnly=True)
         self.log.setMaximumBlockCount(20000)
+        page = QtWidgets.QWidget()
+        form = QtWidgets.QFormLayout(page)
+        theme = QtWidgets.QComboBox()
+        theme.addItems(tema.NAMES)
+        theme.setCurrentText(self.settings.value("tema", "Sistem"))
+        theme.currentTextChanged.connect(lambda name: (self.settings.setValue("tema", name),
+                                                       print(f"Tema: {name} (programı yeniden açınca uygulanır)")))
+        form.addRow("Tema", theme)
+        form.addRow(QtWidgets.QLabel("Programı kapatıp açınca uygulanır. Sistem: Windows'un koyu/açık ayarına uyar. "
+                                     "OLED: tam siyah zemin.", objectName="caption", wordWrap=True))
+        tabs.addTab(page, "Görünüm")
         tabs.addTab(self.log, "Log")
         return tabs
 
@@ -1763,7 +1775,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def on_version(self, level, text, detail):
         self.version_info = (level, text, detail)
-        color = {"ok": "#4fe3c1", "old": "#f2a33a"}.get(level, "#8a96a3")
+        color = col({"ok": "#4fe3c1", "old": "#f2a33a"}.get(level, "#8a96a3"))
         self.btn_version.setText(text)
         self.btn_version.setStyleSheet(f"color:{color}; font-weight:{'bold' if level == 'old' else 'normal'};")
         self.btn_version.setToolTip(detail + "\n\nTıkla: ayrıntı + yeniden kontrol.")
@@ -1786,7 +1798,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """Ana Sayfa VNA paneli: bağlantı, kim kullanıyor, RF / sürekli tarama, frekans, trace'ler, ekran notu."""
         def show(state, color, info):
             self.vna_state.setText(state)
-            self.vna_state.setStyleSheet(f"font-weight:bold; font-size:11pt; color:{color};")
+            self.vna_state.setStyleSheet(f"font-weight:bold; font-size:11pt; color:{col(color)};")
             self.vna_info.setText(info)
 
         if self.vna is None:
@@ -1945,7 +1957,7 @@ class MainWindow(QtWidgets.QMainWindow):
         rf = True if self.running and not self.manual_job else self.rf_on
         self.led_rf.set("bad" if rf is None and self.vna is not None else "warn" if rf else "off")
         self.v_rf.setText("?" if rf is None and self.vna is not None else "AÇIK" if rf else "KAPALI")
-        self.v_rf.setStyleSheet("color:#f2c12e;" if rf else "color:#8a96a3;")
+        self.v_rf.setStyleSheet(css("color:#f2c12e;" if rf else "color:#8a96a3;"))
         self.update_vna_panel()
         if atto is None or not atto.connected:
             self.cryo.update_state(rf=rf)
@@ -2824,7 +2836,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.check_list.clear()
         for level, name, detail in results:
             row = QtWidgets.QListWidgetItem(f"{icon[level]}  {name}: {detail}")
-            row.setForeground(QtGui.QColor(color[level]))
+            row.setForeground(QtGui.QColor(col(color[level])))
             self.check_list.addItem(row)
             print(f"[cihaz testi] {icon[level]} {name}: {detail}")
         bad = sum(level == "bad" for level, *_ in results)
@@ -3048,7 +3060,13 @@ def main():
         pass
     startup(f"python {sys.version.split()[0]} | {sys.executable} | Qt {QtCore.qVersion()}")
     app = QtWidgets.QApplication(sys.argv)
-    app.setStyleSheet(STYLE)
+    theme = QtCore.QSettings(os.path.join(HERE, "pencere.ini"), QtCore.QSettings.IniFormat).value("tema", "Sistem")
+    if theme == "Sistem":
+        theme = "Açık" if app.styleHints().colorScheme() == Qt.ColorScheme.Light else "Koyu"
+    tema.use(theme)
+    if tema.current == "Açık":
+        pg.setConfigOptions(background="w", foreground="#333333")     # grafikler pencere açılmadan ayarlanmalı
+    app.setStyleSheet(css(STYLE))
     app.no_wheel = NoWheel(app)
     app.installEventFilter(app.no_wheel)
     # İki kez çift tıklanırsa iki GUI aynı mıknatısa/VNA'ya komut göndermesin.
