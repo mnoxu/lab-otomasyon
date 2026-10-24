@@ -4,3 +4,4 @@ pyvisa
 pyvisa-py
 PySide6
 pyqtgraph
+truststore

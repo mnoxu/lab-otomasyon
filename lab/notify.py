@@ -9,6 +9,7 @@
 # o sayıyı gizli.py'deki CHAT_IDS listesine ekle. Listede olmayanların komutları ÇALIŞTIRILMAZ.
 
 import json
+import ssl
 import threading
 import time
 import urllib.parse
@@ -19,6 +20,12 @@ try:
     from .gizli import TOKEN, CHAT_IDS
 except ImportError:
     TOKEN, CHAT_IDS = "", []
+
+try:   # Windows sertifika deposu: kurum ağı HTTPS'i kendi sertifikasıyla imzalıyorsa Python'un listesi yetmez
+    import truststore
+    SSL_CONTEXT = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+except ImportError:
+    SSL_CONTEXT = None
 
 API = f"https://api.telegram.org/bot{TOKEN}"
 COMMANDS = {
@@ -50,7 +57,7 @@ def _call(method, params=None, photo=None, timeout=20):
         parts.append(f"--{boundary}--\r\n".encode())
         request = urllib.request.Request(url, b"".join(parts),
                                          {"Content-Type": f"multipart/form-data; boundary={boundary}"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with urllib.request.urlopen(request, timeout=timeout, context=SSL_CONTEXT) as response:
         return json.load(response).get("result")
 
 
