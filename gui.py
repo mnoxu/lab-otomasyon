@@ -4,6 +4,7 @@
 #   (ya da GUI.bat / GUI_SIMULASYON.bat'a çift tıkla)
 
 import os
+import re
 import sys
 import ast
 import shutil
@@ -53,7 +54,8 @@ import pyqtgraph as pg
 from lab.config import Config, GROUPS, UNITS, HELP, CHOICES, SAMPLE_FIELDS, label as nice
 from lab.vna import Vna, TRACE_FORMAT_INFO, busy_reasons, note_text, snapshot_changes
 from lab.attodry import START_FUNC, HW_AXIS_MAX_OE, HW_VECTOR_MAX_OE, target_changes
-from lab import sweeps, notify, surum, gecmis, tema
+from lab import sweeps, notify, surum, gecmis, tema, ceviri
+from lab.ceviri import t
 from lab.tema import col, css
 from lab.analysis import find_series
 from plots import HistoryPage, NoteDialog, SeriesSummary, SweepPlots, Viewer
@@ -152,6 +154,17 @@ QLineEdit, QComboBox, QPlainTextEdit, QAbstractSpinBox, QListWidget {
     background: #0e1115; border: 1px solid #2c333c; border-radius: 4px; padding: 3px 5px; }
 QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus { border-color: #4fa3e3; }
 QAbstractSpinBox { color: #4fe3c1; font-family: Consolas; }
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { subcontrol-origin: border; width: 16px;
+    background: #252b33; border-left: 1px solid #323a44; }
+QAbstractSpinBox::up-button { subcontrol-position: top right; border-top-right-radius: 4px;
+    border-bottom: 1px solid #323a44; }
+QAbstractSpinBox::down-button { subcontrol-position: bottom right; border-bottom-right-radius: 4px; }
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover { background: #2f3740; }
+QAbstractSpinBox::up-button:pressed, QAbstractSpinBox::down-button:pressed { background: #2b4a66; }
+QAbstractSpinBox::up-arrow { image: url("@up"); width: 9px; height: 9px; }
+QAbstractSpinBox::down-arrow { image: url("@down"); width: 9px; height: 9px; }
+QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off { image: url("@up_off"); }
+QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off { image: url("@down_off"); }
 QGroupBox { border: 1px solid #2c333c; border-radius: 6px; margin-top: 12px; padding: 8px 6px 6px 6px; }
 QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #8a96a3; }
 QToolTip { background: #1e2329; color: #d6dde6; border: 1px solid #4fa3e3; padding: 6px; }
@@ -223,7 +236,7 @@ class Stream:
     def write(self, text):
         if self.original:
             self.original.write(text)
-        self.bus.log.emit(text)
+        self.bus.log.emit(t(text))
 
     def flush(self):
         if self.original:
@@ -235,7 +248,7 @@ class Led(QtWidgets.QLabel):
 
     def __init__(self, text):
         super().__init__()
-        self.caption = text
+        self.caption = t(text)
         self.set("off")
 
     def set(self, state):
@@ -456,6 +469,66 @@ class NoWheel(QtCore.QObject):
             event.ignore()
             return True
         return False
+
+
+class Translator(QtCore.QObject):
+    """İngilizce seçiliyse: her pencere parçası ilk kez gösterilirken (Polish) üstündeki yazıları çevirir.
+    Sonradan değişen yazılar install_translation'daki setText / setToolTip ... sarmalarıyla çevrilir."""
+
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Polish and isinstance(obj, QtWidgets.QWidget):
+            w = obj
+            if w.toolTip():
+                w.setToolTip(w.toolTip())
+            if w.isWindow() and w.windowTitle():
+                w.setWindowTitle(w.windowTitle())
+            if isinstance(w, (QtWidgets.QLabel, QtWidgets.QAbstractButton)) and w.text():
+                w.setText(w.text())
+            elif isinstance(w, QtWidgets.QGroupBox) and w.title():
+                w.setTitle(w.title())
+            elif isinstance(w, QtWidgets.QLineEdit) and w.placeholderText():
+                w.setPlaceholderText(w.placeholderText())
+            elif isinstance(w, QtWidgets.QTabBar):
+                for i in range(w.count()):
+                    w.setTabText(i, t(w.tabText(i)))
+                    w.setTabToolTip(i, t(w.tabToolTip(i)))
+            elif isinstance(w, QtWidgets.QTableWidget):
+                for i in range(w.columnCount()):
+                    if w.horizontalHeaderItem(i):
+                        w.horizontalHeaderItem(i).setText(t(w.horizontalHeaderItem(i).text()))
+            elif isinstance(w, (QtWidgets.QMenu, QtWidgets.QMenuBar)):
+                for action in w.actions():
+                    action.setText(action.text())
+                    action.setToolTip(t(action.toolTip()))
+        return False
+
+
+def install_translation(app):
+    """Ekrana yazı koyan Qt çağrılarını t() ile sarar (sadece İngilizce seçiliyse, pencere kurulmadan önce).
+    Açılır listelerin (QComboBox) öğeleri bilerek sarılmaz: kod seçili öğenin yazısını geri okuyor."""
+    def translated(method, only=None):
+        def wrapper(*args, **kwargs):
+            args = [t(a) if isinstance(a, str) and (only is None or i in only)
+                    else [t(x) for x in a] if only is None and isinstance(a, list) and all(isinstance(x, str) for x in a)
+                    else a for i, a in enumerate(args)]
+            return method(*args, **kwargs)
+        return wrapper
+
+    W = QtWidgets
+    for cls, names in ((W.QLabel, ["setText"]), (W.QAbstractButton, ["setText"]), (QtGui.QAction, ["setText"]),
+                       (W.QWidget, ["setToolTip", "setWindowTitle"]), (W.QGroupBox, ["setTitle"]),
+                       (W.QLineEdit, ["setPlaceholderText"]), (W.QTabWidget, ["addTab", "insertTab", "setTabText"]),
+                       (W.QTableWidget, ["setHorizontalHeaderLabels"]), (W.QListWidget, ["addItem"]),
+                       (W.QMessageBox, ["setText", "setInformativeText", "addButton"]),
+                       (W.QDialogButtonBox, ["addButton"]), (W.QMenu, ["addAction", "addMenu"]),
+                       (W.QMenuBar, ["addMenu"]), (W.QFormLayout, ["addRow"]),
+                       (pg.PlotItem, ["setTitle", "setLabel"])):
+        for name in names:
+            setattr(cls, name, translated(getattr(cls, name)))
+    for name in ("getOpenFileName", "getSaveFileName", "getExistingDirectory"):     # sadece başlık; yol ve filtre değil
+        setattr(W.QFileDialog, name, staticmethod(translated(getattr(W.QFileDialog, name), only={1})))
+    app.translator = Translator(app)
+    app.installEventFilter(app.translator)
 
 
 class TraceGrid(QtWidgets.QWidget):
@@ -1256,12 +1329,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.log.setMaximumBlockCount(20000)
         page = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(page)
+        ini = QtCore.QSettings(os.path.join(HERE, "pencere.ini"), QtCore.QSettings.IniFormat)   # self.settings henüz yok
         theme = QtWidgets.QComboBox()
-        theme.addItems(tema.NAMES)
-        theme.setCurrentText(self.settings.value("tema", "Sistem"))
-        theme.currentTextChanged.connect(lambda name: (self.settings.setValue("tema", name),
-                                                       print(f"Tema: {name} (programı yeniden açınca uygulanır)")))
+        for name in tema.NAMES:
+            theme.addItem(t(name), name)          # ekranda çevrilmiş, pencere.ini'de Türkçe ad
+        theme.setCurrentIndex(max(0, theme.findData(ini.value("tema", "Sistem"))))
+        theme.currentIndexChanged.connect(lambda i: (ini.setValue("tema", theme.itemData(i)),
+                                                     print(f"Tema: {theme.itemText(i)} (programı yeniden açınca uygulanır)")))
         form.addRow("Tema", theme)
+        language = QtWidgets.QComboBox()
+        language.addItems(list(ceviri.NAMES))
+        language.setCurrentText(ini.value("dil", "English"))
+        language.currentTextChanged.connect(lambda name: (ini.setValue("dil", name),
+                                                          print(f"Dil / Language: {name} (programı yeniden açınca uygulanır)")))
+        form.addRow("Dil / Language", language)
         form.addRow(QtWidgets.QLabel("Programı kapatıp açınca uygulanır. Sistem: Windows'un koyu/açık ayarına uyar. "
                                      "OLED: tam siyah zemin.", objectName="caption", wordWrap=True))
         tabs.addTab(page, "Görünüm")
@@ -2450,7 +2531,7 @@ class MainWindow(QtWidgets.QMainWindow):
             combo.addItem("-", None)
             for n in numeric:
                 group = next((g for g, names in GROUPS.items() if n in names), "")   # aynı ad iki sekmede olabilir
-                combo.addItem(f"{nice(n)} ({UNITS[n][0] or 'adet'}) [{group}]", n)
+                combo.addItem(f"{nice(n)} ({UNITS[n][0] or t('adet')}) [{t(group)}]", n)
             values = QtWidgets.QLineEdit()
             values.setPlaceholderText("ör. 1.65, 3, 5, 10   ya da   2:10:2")
             form.addRow(title, combo)
@@ -2835,7 +2916,7 @@ class MainWindow(QtWidgets.QMainWindow):
         color = {"ok": "#d6dde6", "warn": "#f2c12e", "bad": "#ff6b6b"}
         self.check_list.clear()
         for level, name, detail in results:
-            row = QtWidgets.QListWidgetItem(f"{icon[level]}  {name}: {detail}")
+            row = QtWidgets.QListWidgetItem(t(f"{icon[level]}  {name}: {detail}"))
             row.setForeground(QtGui.QColor(col(color[level])))
             self.check_list.addItem(row)
             print(f"[cihaz testi] {icon[level]} {name}: {detail}")
@@ -2963,7 +3044,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def refresh_presets(self, select=""):
         names = sorted(f[:-5] for f in os.listdir(PRESET_DIR) if f.endswith(".json")) if os.path.isdir(PRESET_DIR) else []
         self.presets.clear()
-        self.presets.addItem("(seç)" if names else "(henüz yok)")
+        self.presets.addItem(t("(seç)" if names else "(henüz yok)"))
         self.presets.addItems(names)
         if select in names:
             self.presets.setCurrentText(select)
@@ -3064,9 +3145,14 @@ def main():
     if theme == "Sistem":
         theme = "Açık" if app.styleHints().colorScheme() == Qt.ColorScheme.Light else "Koyu"
     tema.use(theme)
+    ceviri.use(ceviri.NAMES.get(QtCore.QSettings(os.path.join(HERE, "pencere.ini"), QtCore.QSettings.IniFormat)
+                                .value("dil", "English"), "en"))
+    if ceviri.LANG == "en":
+        install_translation(app)
     if tema.current == "Açık":
         pg.setConfigOptions(background="w", foreground="#333333")     # grafikler pencere açılmadan ayarlanmalı
-    app.setStyleSheet(css(STYLE))
+    arrows = tema.arrows()
+    app.setStyleSheet(re.sub(r"@(\w+)", lambda m: arrows[m.group(1)], css(STYLE)))
     app.no_wheel = NoWheel(app)
     app.installEventFilter(app.no_wheel)
     # İki kez çift tıklanırsa iki GUI aynı mıknatısa/VNA'ya komut göndermesin.

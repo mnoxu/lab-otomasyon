@@ -1,6 +1,8 @@
 # Renk temaları. Kod koyu temanın renkleriyle yazılı; diğer temalar bu renkleri eşler (eşlenmeyen aynı kalır).
 # Durum ışıkları, START/ABORT ve kriyostat şeması bilerek eşlenmez: renkleri anlam taşır.
+import os
 import re
+import tempfile
 
 NAMES = ["Sistem", "Koyu", "Açık", "OLED"]
 
@@ -44,6 +46,22 @@ def col(color):
 def css(text):
     """Stil ya da HTML metnindeki bütün #rrggbb renklerini eşler."""
     return re.sub(r"#[0-9a-fA-F]{6}\b", lambda m: col(m.group(0)), text)
+
+
+
+def arrows():
+    """Sayı kutusu okları: temanın rengiyle SVG dosyaları (Qt stil sayfası data: adresi almıyor)."""
+    folder = os.path.join(tempfile.gettempdir(), "lab_otomasyon_oklar")
+    os.makedirs(folder, exist_ok=True)
+    files = {}
+    for state, color in (("", col("#d6dde6")), ("_off", col("#4d555e"))):
+        for name, points in (("up", "1,7 5,2 9,7"), ("down", "1,3 5,8 9,3")):
+            path = os.path.join(folder, f"{name}_{color[1:]}.svg")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
+                        f'<polygon points="{points}" fill="{color}"/></svg>')
+            files[name + state] = path.replace("\\", "/")
+    return files
 
 
 if __name__ == "__main__":

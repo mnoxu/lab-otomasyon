@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass, field, asdict, fields
 
 from .attodry import HW_AXIS_MAX_OE, HW_VECTOR_MAX_OE
+from .ceviri import t
 
 
 @dataclass
@@ -215,7 +216,7 @@ CHOICES = {"temperature_mode": ["SET_AND_WAIT", "CHECK_ONLY"]}
 
 
 def label(name):
-    return LABELS.get(name, name)
+    return t(LABELS.get(name, name))
 
 
 # Form ipuçları (ⓘ üzerine fareyle gelince). HTML olarak gösterilir: küçüktür/büyüktür/ampersand kullanma.

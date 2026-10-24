@@ -14,10 +14,17 @@ from lab.analysis import (default_x, find_resonance, find_series, read_txt, seri
 from lab.vna import TRACE_DEFINITIONS, TRACE_FORMAT_INFO
 from lab import gecmis
 from lab.tema import col
+from lab.ceviri import t
 
 RECENT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "son_dosyalar.json")
 
 RES_Y = {"f_res (GHz)": ("f0", 1e-9), "FWHM (MHz)": ("fwhm", 1e-6), "Q": ("q", 1.0)}
+
+
+def fill_combo(combo, values):
+    """Ekranda çevrilmiş yazı, kodda Türkçe değer (currentData)."""
+    for value in values:
+        combo.addItem(t(value), value)
 
 
 def trace_format(name):
@@ -48,7 +55,7 @@ class SweepPlots(QtWidgets.QWidget):
         top.addSpacing(12)
         top.addWidget(QtWidgets.QLabel("Rezonans:"))
         self.res_mode = QtWidgets.QComboBox()
-        self.res_mode.addItems(["auto", "dip", "peak", "kapalı"])
+        fill_combo(self.res_mode, ["auto", "dip", "peak", "kapalı"])
         self.res_mode.currentTextChanged.connect(self.redraw)
         top.addWidget(self.res_mode)
         self.res_y = QtWidgets.QComboBox()
@@ -133,7 +140,7 @@ class SweepPlots(QtWidgets.QWidget):
         self.redraw()
 
     def resonance(self, i, name):
-        mode = self.res_mode.currentText()
+        mode = self.res_mode.currentData()
         key = (i, name, mode)
         if key not in self.res_cache:
             p = self.points[i]
@@ -212,7 +219,7 @@ class SweepPlots(QtWidgets.QWidget):
         self.p_map.setTitle(f"Harita: {name} ({unit})")
 
         # Rezonans
-        if self.res_mode.currentText() == "kapalı":
+        if self.res_mode.currentData() == "kapalı":
             self.map_res.setData([], [])
             self.c_res.setData([], [])
             self.update_readout()
@@ -239,7 +246,7 @@ class SweepPlots(QtWidgets.QWidget):
         y = display_values(sel["data"][name])
         fc = self.cursor.value()
         text = f"İmleç: {fc:.6f} GHz → {np.interp(fc, f, y):.6g}"
-        r = self.resonance(i_sel, name) if self.res_mode.currentText() != "kapalı" else None
+        r = self.resonance(i_sel, name) if self.res_mode.currentData() != "kapalı" else None
         if r is not None:
             text += (f"   |   Rezonans ({r['kind']}): f₀ = {r['f0'] / 1e9:.6f} GHz, "
                      f"FWHM = {r['fwhm'] / 1e6:.3f} MHz, Q = {r['q']:.0f}")
@@ -255,7 +262,7 @@ class SweepPlots(QtWidgets.QWidget):
         table = self.resonance_table(name)
         x_label = self.points[-1]["x_label"]
         np.savetxt(path, table, delimiter=",", fmt="%.10g",
-                   header=f"{x_label},f0_Hz,FWHM_Hz,Q,depth  # trace={name}, mode={self.res_mode.currentText()}",
+                   header=f"{x_label},f0_Hz,FWHM_Hz,Q,depth  # trace={name}, mode={self.res_mode.currentData()}",
                    comments="")
 
 
@@ -335,13 +342,13 @@ class Viewer(QtWidgets.QMainWindow):
         default = default_x(fixed, spread)
         self.x_combo.blockSignals(True)
         self.x_combo.clear()
-        self.x_combo.addItems(fixed + ["nokta #"])
-        self.x_combo.setCurrentText(default)
+        fill_combo(self.x_combo, fixed + ["nokta #"])
+        self.x_combo.setCurrentIndex(max(0, self.x_combo.findData(default)))
         self.x_combo.blockSignals(False)
         self.rebuild()
 
     def rebuild(self):
-        x_col = self.x_combo.currentText()
+        x_col = self.x_combo.currentData()
         points = [{"index": i, "total": len(self.raw),
                    "x": float(i) if x_col == "nokta #" else values[x_col], "x_label": x_col,
                    "freq_hz": freq, "data": traces}
@@ -544,10 +551,10 @@ class HistoryPage(QtWidgets.QWidget):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.fill)
         self.kind_combo = QtWidgets.QComboBox()
-        self.kind_combo.addItems(["Bütün deneyler", *gecmis.KIND_NAMES.values()])
+        fill_combo(self.kind_combo, ["Bütün deneyler", *gecmis.KIND_NAMES.values()])
         self.kind_combo.currentTextChanged.connect(self.fill)
         self.status_combo = QtWidgets.QComboBox()
-        self.status_combo.addItems(["Bütün durumlar", *STATUS_ICON.values()])
+        fill_combo(self.status_combo, ["Bütün durumlar", *STATUS_ICON.values()])
         self.status_combo.currentTextChanged.connect(self.fill)
         for widget in (pick, refresh, self.folder_label):
             bar.addWidget(widget)
@@ -600,8 +607,8 @@ class HistoryPage(QtWidgets.QWidget):
         self.fill()
 
     def fill(self, *_):
-        kind = self.kind_combo.currentText()
-        status = self.status_combo.currentText()
+        kind = self.kind_combo.currentData()
+        status = self.status_combo.currentData()
         self.shown = [e for e in self.entries if gecmis.matches(e, self.search.text())
                       and (kind == "Bütün deneyler" or gecmis.KIND_NAMES.get(e["kind"]) == kind)
                       and (status == "Bütün durumlar" or STATUS_ICON.get(e["status"], e["status"]) == status)]
@@ -616,7 +623,7 @@ class HistoryPage(QtWidgets.QWidget):
                       "" if e["points"] is None else str(e["points"]), e["note"], e["cfg_note"],
                       os.path.basename(e["path"]) + ("" if e["exists"] else "  (veri dosyası yok)")]
             for c, value in enumerate(values):
-                item = QtWidgets.QTableWidgetItem(value)
+                item = QtWidgets.QTableWidgetItem(value if c in (1, self.NOTE, 8) else t(value))
                 item.setData(Qt.UserRole, r)          # sıralamadan sonra da doğru ölçüme gitsin
                 if c != self.NOTE:
                     item.setFlags(item.flags() & ~Qt.ItemIsEditable)

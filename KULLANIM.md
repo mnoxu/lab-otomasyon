@@ -403,6 +403,10 @@ LabVIEW tarafı bu notu okumaz; onlara VNA ekranındaki **KULLANIMDA** satırın
 Sistem, Windows'un koyu/açık ayarına uyar; OLED tam siyah zemindir. Seçim o bilgisayara kaydedilir (`pencere.ini`).
 Durum ışıkları, START/ABORT ve kriyostat şeması her temada aynı renktedir.
 
+**Dil / Language** (aynı yerde): English (varsayılan) / Türkçe. Programı kapatıp açınca uygulanır.
+Çeviriler `lab/ceviri.py` dosyasındaki sözlükte. Sözlükte olmayan bir metin ekranda Türkçe kalır; program bozulmaz.
+Veri dosyaları, `_config.json`, kuyruk ve Telegram mesajları dilden bağımsızdır (Türkçe kalır).
+
 **Ayar formu**
 - Her ayarın yanındaki mavi **?** → ne işe yaradığı, aralığı ve JSON'daki iç adı (ör. `target_temp_k`).
 - Varsayılandan **farklı** bir ayarın adı **sarı** olur, yanında **↺** çıkar; ↺ o ayarı varsayılana döndürür.
