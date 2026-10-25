@@ -9,6 +9,17 @@ from .attodry import HW_AXIS_MAX_OE, HW_VECTOR_MAX_OE
 from .ceviri import t
 
 
+def local_home(path):
+    """C:\\Users\\mrbbn\\Documents\\olcumler -> C:\\Users\\DELL\\Documents\\olcumler (mrbbn bu bilgisayarda yoksa)."""
+    home = os.path.expanduser("~")
+    users = os.path.dirname(home) + os.sep
+    path = os.path.normpath(path) if path else path
+    if not path or not os.path.normcase(path).startswith(os.path.normcase(users)):
+        return path
+    user, _, rest = path[len(users):].partition(os.sep)
+    return path if os.path.isdir(users + user) else os.path.join(home, rest)
+
+
 @dataclass
 class Config:
     # --- Numune (dosya adına ve _config.json'a girer) ---
@@ -139,6 +150,9 @@ class Config:
                 if steps:
                     cfg.temp_step_k = round(float(steps[0]), 9)
                 cfg.temperature_points_k = []
+        # Başka bilgisayardan gelen kayıt klasörü (C:\Users\başkası\...): o kullanıcı burada yoksa
+        # aynı alt klasörü bu bilgisayarın kullanıcısının altında kullan.
+        cfg.output_dir = local_home(cfg.output_dir)
         # Eski kayıtlardaki None (= donanım sınırı) formda sayı olarak görünsün; anlamı değişmez.
         if cfg.axis_hard_limit_oe is None:
             cfg.axis_hard_limit_oe = dict(HW_AXIS_MAX_OE)

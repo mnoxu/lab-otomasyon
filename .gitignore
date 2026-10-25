@@ -15,6 +15,8 @@ pencere.ini
 gui.lock
 gui_error.log
 kriyostat_log/
+hazir_ayarlar/
+planlar/
 
 # Repo dışı: referans (eski notebook'lar, PDF'ler, arkadaşın eski programı) ve arşiv
 referans/
