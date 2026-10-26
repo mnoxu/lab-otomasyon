@@ -304,6 +304,8 @@ kadar saatte bir (varsayılan 2 saat, 0 = kapalı) durum + canlı grafik gelir.
 | `/sustur` | Alarm sesini susturur |
 | `/yardim` | Komut listesi |
 
+**Şimdilik kapalı:** `/pause`, `/devam`, `/abort` ve `/sustur` sistemi değiştirdiği için kapalı; Telegram sadece izleme için. Gönderilirse bot "kapalı" diye cevap verir. Açmak için `lab/notify.py` içinde `ALLOW_WRITE = True` yapılır.
+
 Program açılmadan **önce** gönderilmiş komutlar yok sayılır (sabah açınca dünkü `/abort` çalışmaz).
 Deney başlatmak Telegram'dan **yapılamaz**, sadece bilgisayardan, ARM ile.
 İnternet yoksa log'a bir kez uyarı düşer; deney etkilenmez, bağlantı gelince bot kendiliğinden devam eder.

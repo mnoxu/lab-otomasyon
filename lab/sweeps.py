@@ -222,6 +222,8 @@ def check_target(cfg, xyz):
     - Her eksen: |v| <= donanım sınırı ve kullanıcının eksen sınırı.
     - Birden fazla eksen sıfırdan farklıysa: |B| <= 1 T ve kullanıcının Toplam |B| sınırı.
     - Tek eksenli hedefe Toplam |B| sınırı UYGULANMAZ (Z tek başına 9 T'ye çıkabilir)."""
+    if not all(np.isfinite(v) for v in xyz):      # NaN her karşılaştırmada False döner: sınırları sessizce geçerdi
+        raise ValueError(f"Alan hedefi sayı olmalı: {xyz}")
     for axis, v in zip("XYZ", xyz):
         limit = axis_limit(cfg, axis)
         if abs(v) > limit + 1e-9:

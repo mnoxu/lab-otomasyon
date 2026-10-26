@@ -34,12 +34,18 @@ COMMANDS = {
     "grafik": "Canlı ölçüm grafiğinin resmi",
     "sicaklik": "Son 3 saatin sıcaklık grafiği",
     "log": "Log'un son satırları",
+    "yardim": "Komut listesi",
+}
+# Sistemi değiştiren komutlar. Hoca kararı (2026-10): şimdilik Telegram sadece izleme; açmak için True.
+ALLOW_WRITE = False
+WRITE_COMMANDS = {
     "pause": "Deneyi duraklat (mevcut nokta bitince)",
     "devam": "Duraklatılan deneyi sürdür",
     "abort": "Deneyi durdur: alan 0, RF OFF",
     "sustur": "Alarm sesini sustur",
-    "yardim": "Komut listesi",
 }
+if ALLOW_WRITE:
+    COMMANDS.update(WRITE_COMMANDS)
 
 
 def _call(method, params=None, photo=None, timeout=20):
@@ -123,7 +129,10 @@ class Bot(threading.Thread):
                                "Yetki için bu sayı lab/gizli.py içindeki CHAT_IDS listesine eklenmeli.")
             return
         command = command_of(message.get("text"))
-        if command:
+        if command in WRITE_COMMANDS and not ALLOW_WRITE:
+            reply(chat_id, f"/{command} kapalı: Telegram şimdilik sadece izleme için. "
+                           "Değişiklik lab bilgisayarından yapılır.")
+        elif command:
             self.on_command(chat_id, command)
 
     def run(self):

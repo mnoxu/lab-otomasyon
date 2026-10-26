@@ -374,6 +374,7 @@ def test_magnet_limits(tmp):
     raises(ct, Config(total_field_limit_oe=400), (300, 0, 300), text="Toplam |B|")
     raises(ct, Config(axis_hard_limit_oe={"X": 500}), (600, 0, 0), text="kullanıcı")    # eksik eksen = donanım
     ct(Config(axis_hard_limit_oe={"X": 500}), (0, 0, 50000))
+    raises(ct, Config(), (float("nan"), 0, 0), text="sayı olmalı")    # NaN sınırları sessizce geçmesin
     raises(pf, Config(axis_hard_limit_oe={"X": 20000, "Y": None, "Z": None}), "field", text="donanım sınırından")
     raises(pf, Config(total_field_limit_oe=20000), "field", text="vektör sınırından")
     raises(pf, Config(magnet_temp_max_k=8.0), "field", text="quench")

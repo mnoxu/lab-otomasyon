@@ -2057,6 +2057,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return
 
         def fn(cfg):
+            if on:      # VNA ön panelden yüksek güçte bırakılmış olabilir: deneylerdeki sınır burada da geçerli
+                power = self.vna.get_power()
+                if power > cfg.max_source_power_dbm + 1e-12:
+                    raise RuntimeError(f"VNA gücü {power:g} dBm, Maks. kaynak gücü ({cfg.max_source_power_dbm:g} dBm) "
+                                       "üstünde. RF açılmadı; önce gücü düşür.")
             self.vna.set_rf(on)
             self.bus.rf.emit(on)
 

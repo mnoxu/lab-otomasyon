@@ -407,6 +407,9 @@ class Vna:
 
     # ---------------- measure ----------------
 
+    def get_power(self):
+        return float(self.query(f"SOUR{CHANNEL}:POW?").strip())
+
     def set_power(self, requested_dbm, max_dbm, tol_db):
         requested_dbm = float(requested_dbm)
         if requested_dbm > max_dbm + 1e-12:
