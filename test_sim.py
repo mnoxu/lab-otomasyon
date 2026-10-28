@@ -77,6 +77,24 @@ def test_helpers():
     cfg = Config(sample_name="YIG #3", output_dir="out")
     assert os.path.basename(sweeps.data_path(cfg, "field")).startswith("YIG_3_field_")
     assert sweeps.format_duration(90 * 60) == "1 sa 30 dk" and sweeps.format_duration(300) == "5 dk"
+    ps = sweeps.parse_segments
+    assert ps("0,50,1000,100,3000") == [(0, 1000, 50), (1000, 3000, 100)]       # başla, adım, bitir, adım, bitir
+    assert ps(" 0; 0.1 ,0.5 ") == [(0, 0.5, 0.1)] and ps(sweeps.format_segments(ps("100,-20,-100"))) == [(100, -100, -20)]
+    assert len(sweeps.build_points(ps("0,50,1000,100,3000"))) == 21 + 20      # 1000 iki kez sayılmaz
+    assert sweeps.build_points(ps("5")) == [5.0]
+    gap = [(0, 100, 10), (200, 300, 50), (300, 300, 1)]          # eski kayıt: parçalar arası boşluk + tek nokta
+    assert sweeps.build_points(ps(sweeps.format_segments(gap))) == sweeps.build_points(gap)
+    for bad in ("", "0,1000", "0,0,1000", "0,-50,1000", "0,a,10", "0,nan,10", "0,50,1000,100"):
+        try:
+            ps(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    plan = sweeps.sweep_plan(Config(axis_order=["Z", "X"], field_segments_oe={"X": [(0, 10, 10)], "Y": [],
+                                                                              "Z": [(0, 20, 10)]}), "field")[1]
+    assert plan == [("Bz", [1, 2, 3], [0, 10, 20]), ("Bx", [4, 5], [0, 10])], plan       # numaralar eksenler boyunca sürer
+    old = Config.from_dict({"b_start_oe": 5, "b_stop_oe": 50, "b_step_oe": 5})      # eski Vector kaydı
+    assert old.b_segments_oe == [(5, 50, 5)]
     print("OK helpers")
 
 
@@ -128,7 +146,7 @@ def test_human_errors(tmp):
     seg = {"X": [], "Y": [], "Z": [(0, 1500, 500)]}
     raises(pf, Config(axis_hard_limit_oe=lim, field_segments_oe=seg), "field", text="Z = 1500")
     assert pf(Config(axis_hard_limit_oe=lim, field_segments_oe={"X": [], "Y": [], "Z": [(0, 1000, 500)]}), "field") == 3
-    raises(pf, Config(total_field_limit_oe=20, b_stop_oe=30), "vector", text="Toplam |B|")
+    raises(pf, Config(total_field_limit_oe=20, b_segments_oe=[(0, 30, 10)]), "vector", text="Toplam |B|")
     raises(pf, Config(rf_power_dbm=5), "field", text="Maks. kaynak")
     raises(pf, Config(power_stop_dbm=3), "power", text="Maks. kaynak")
     raises(pf, Config(temperature_points_k=[1.65, 500]), "temperature", text="1.3–300")
@@ -460,7 +478,7 @@ def main():
         cases = {
             "field": (dict(temperature_mode="CHECK_ONLY", axis_order=["Z", "X"],
                            field_segments_oe={"X": [(0, 10, 10)], "Y": [], "Z": [(0, 20, 10)]}), 5),
-            "vector": (dict(temperature_mode="CHECK_ONLY", b_stop_oe=20), 3),
+            "vector": (dict(temperature_mode="CHECK_ONLY", b_segments_oe=[(0, 20, 10)]), 3),
             "theta_phi": (dict(temperature_mode="CHECK_ONLY", tp_b_oe=20, theta_start_deg=0, theta_stop_deg=90,
                                theta_step_deg=45, phi_start_deg=0, phi_stop_deg=90, phi_step_deg=90), 6),
             "power": (dict(power_start_dbm=-10, power_stop_dbm=-8), 3),

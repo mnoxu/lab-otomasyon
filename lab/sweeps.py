@@ -66,6 +66,44 @@ def build_points(segments):
     return points
 
 
+def parse_segments(text):
+    """'0,50,1000,100,3000' -> [(0, 1000, 50), (1000, 3000, 100)]: formda başla, sonra (adım, bitir) ikilileri;
+    her parça bir öncekinin bittiği yerden başlar. Dönen liste build_points biçiminde (başla, bitir, adım).
+    Ayraç virgül / noktalı virgül / boşluk; ondalık NOKTA ile."""
+    parts = [p for p in re.split(r"[,;\s]+", str(text).strip()) if p]
+    if len(parts) % 2 == 0:
+        raise ValueError(f"başla, adım, bitir, adım, bitir, … yaz (ör. 0,50,1000,100,3000): sayı adedi tek olmalı, "
+                         f"{len(parts)} sayı var")
+    try:
+        values = [float(p) for p in parts]
+    except ValueError:
+        raise ValueError(f"sayı olmayan değer var: {text!r} (ondalık için nokta kullan: 0.5)")
+    if not all(np.isfinite(values)):
+        raise ValueError(f"sayı olmayan değer var: {text!r}")
+    values = [int(v) if v == int(v) else v for v in values]
+    if len(values) == 1:          # tek nokta
+        return [(values[0], values[0], 0)]
+    segments = [(values[i - 1], values[i + 1], values[i]) for i in range(1, len(values), 2)]
+    build_points(segments)        # sıfır adım, ters işaretli adım, çok fazla nokta
+    return segments
+
+
+def format_segments(segments):
+    """[(0, 1000, 50), (1000, 3000, 100)] -> '0, 50,1000, 100,3000' (formda: başla, adım, bitir, …).
+    Arada boşluk olan eski kayıtlar (0→100, sonra 200→300) tek adımlık bir atlamayla yazılır: aynı noktalar."""
+    out, prev = [], None
+    for a, b, step in segments:
+        a, b, step = float(a), float(b), float(step)
+        if prev is None:
+            out.append(f"{a:g}")
+        elif not np.isclose(a, prev):
+            out.append(f"{a - prev:g},{a:g}")
+        if not np.isclose(a, b):
+            out.append(f"{step:g},{b:g}")
+        prev = b
+    return ", ".join(out)
+
+
 def spherical_to_cartesian_oe(b, theta_deg, phi_deg):
     theta, phi = np.deg2rad(theta_deg), np.deg2rad(phi_deg)
     values = [b * np.sin(theta) * np.cos(phi), b * np.sin(theta) * np.sin(phi), b * np.cos(theta)]
@@ -592,12 +630,11 @@ class Experiment:
     def vector(self, path):
         """Sabit θ/φ, |B| taraması (phasesweep1)."""
         c = self.cfg
-        if c.b_start_oe < 0 or c.b_stop_oe < 0:
+        if min(build_points(c.b_segments_oe), default=0) < 0:
             raise ValueError("B magnitude cannot be negative. Use theta/phi to define direction.")
         if not 0.0 <= c.theta_deg <= 180.0:
             raise ValueError("theta_deg must be between 0 and 180 degrees.")
-        points = [(b, c.theta_deg, c.phi_deg, b)
-                  for b in build_points([(c.b_start_oe, c.b_stop_oe, c.b_step_oe)])]
+        points = [(b, c.theta_deg, c.phi_deg, b) for b in build_points(c.b_segments_oe)]
         self.vector_sweep(path, points, "|B| (Oe)")
 
     def theta_phi(self, path):
@@ -782,9 +819,9 @@ def preflight(cfg, kind):
                 check_target(c, tuple(v if a == axis else 0.0 for a in "XYZ"))
     elif kind in ("vector", "theta_phi"):
         if kind == "vector":
-            if min(c.b_start_oe, c.b_stop_oe) < 0:
+            if min(build_points(c.b_segments_oe), default=0) < 0:
                 raise ValueError("|B| negatif olamaz; yönü θ/φ ile ver.")
-            targets = [(b, c.theta_deg, c.phi_deg) for b in build_points([(c.b_start_oe, c.b_stop_oe, c.b_step_oe)])]
+            targets = [(b, c.theta_deg, c.phi_deg) for b in build_points(c.b_segments_oe)]
             thetas = [c.theta_deg]
         else:
             if c.tp_b_oe < 0:
@@ -866,13 +903,39 @@ def count_points(cfg, kind):
     if kind == "field":
         return sum(len(build_points(c.field_segments_oe.get(a, []))) for a in c.axis_order)
     if kind == "vector":
-        return len(build_points([(c.b_start_oe, c.b_stop_oe, c.b_step_oe)]))
+        return len(build_points(c.b_segments_oe))
     if kind == "theta_phi":
         return (len(build_points([(c.theta_start_deg, c.theta_stop_deg, c.theta_step_deg)]))
                 * len(build_points([(c.phi_start_deg, c.phi_stop_deg, c.phi_step_deg)])))
     if kind == "power":
         return len(build_points([(c.power_start_dbm, c.power_stop_dbm, c.power_step_db)]))
     return len(temperature_points(c))
+
+
+def sweep_plan(cfg, kind):
+    """Ölçülecek hedefler, ölçüm sırasıyla: (y ekseni adı, [(eğri adı, nokta no'ları, değerler), ...]).
+    Nokta numaraları 1'den başlar ve eğriler boyunca sürer (Field: eksenler sırayla). Adaptive ince noktalar hariç."""
+    c = cfg
+    if kind == "field":
+        curves, n = [], 0
+        for axis in c.axis_order:
+            values = build_points(c.field_segments_oe.get(axis, []))
+            curves.append((f"B{axis.lower()}", list(range(n + 1, n + len(values) + 1)), values))
+            n += len(values)
+        return "Manyetik alan (Oe)", curves
+    if kind == "vector":
+        values = build_points(c.b_segments_oe)
+        return "|B| (Oe)", [("|B|", list(range(1, len(values) + 1)), values)]
+    if kind == "theta_phi":
+        thetas = build_points([(c.theta_start_deg, c.theta_stop_deg, c.theta_step_deg)])
+        phis = build_points([(c.phi_start_deg, c.phi_stop_deg, c.phi_step_deg)])
+        xs = list(range(1, len(thetas) * len(phis) + 1))
+        return "Açı (°)", [("θ", xs, [th for th in thetas for _ in phis]), ("φ", xs, [ph for _ in thetas for ph in phis])]
+    if kind == "power":
+        values = build_points([(c.power_start_dbm, c.power_stop_dbm, c.power_step_db)])
+        return "RF güç (dBm)", [("Güç", list(range(1, len(values) + 1)), values)]
+    values = temperature_points(c)
+    return "Sıcaklık (K)", [("T", list(range(1, len(values) + 1)), values)]
 
 
 POINT_OVERHEAD_S = 3.0   # ponytail: kaba sabit (VISA aktarımı, durum okuma); gerçek ölçüm sürelerine göre ayarla
@@ -904,7 +967,7 @@ def ramp_s(cfg, kind):
         return total / RAMP_OE_PER_S
     if kind in ("vector", "theta_phi"):
         if kind == "vector":
-            pts = [(b, c.theta_deg, c.phi_deg) for b in build_points([(c.b_start_oe, c.b_stop_oe, c.b_step_oe)])]
+            pts = [(b, c.theta_deg, c.phi_deg) for b in build_points(c.b_segments_oe)]
         else:
             pts = [(c.tp_b_oe, th, ph) for th in build_points([(c.theta_start_deg, c.theta_stop_deg, c.theta_step_deg)])
                    for ph in build_points([(c.phi_start_deg, c.phi_stop_deg, c.phi_step_deg)])]

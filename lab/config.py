@@ -75,9 +75,7 @@ class Config:
     adaptive_fine_step_oe: float = 0.0    # 0 = kapalı; >0: rezonansın değiştiği aralıklar bu adımla yeniden taranır
 
     # --- Vector (θ/φ) sweep ---
-    b_start_oe: float = 0.0
-    b_stop_oe: float = 30.0
-    b_step_oe: float = 10.0
+    b_segments_oe: list = field(default_factory=lambda: [(0, 30, 10)])   # [(başla, bitir, adım), ...]; formda başla, adım, bitir
     theta_deg: float = 45.0
     phi_deg: float = 30.0
     return_field_to_zero: bool = True     # vector + theta-phi
@@ -139,6 +137,9 @@ class Config:
     @classmethod
     def from_dict(cls, data):
         known = {f.name for f in fields(cls)}
+        if "b_segments_oe" not in data and "b_stop_oe" in data:    # eski kayıt: Vector |B| başla/bitir/adım
+            data = {**data, "b_segments_oe": [(data.get("b_start_oe", 0.0), data["b_stop_oe"],
+                                               data.get("b_step_oe", 10.0))]}
         cfg = cls(**{k: v for k, v in data.items() if k in known})
         # Eski kayıtlar (queue.json, hazır ayar, plan): eşit aralıklı sıcaklık listesi -> başlangıç/bitiş/adım.
         # Düzensiz liste olduğu gibi kalır ve aynen çalışır (formda gösterilemez).
@@ -170,7 +171,7 @@ SAMPLE_FIELDS = ["sample_name", "operator", "note"]
 # GUI'de hangi alan hangi sekmede görünecek
 GROUPS = {
     "Field": ["field_segments_oe", "adaptive_fine_step_oe", "temperature_mode", "target_temp_k"],
-    "Vector |B|": ["b_start_oe", "b_stop_oe", "b_step_oe", "theta_deg", "phi_deg",
+    "Vector |B|": ["b_segments_oe", "theta_deg", "phi_deg",
                    "return_field_to_zero", "temperature_mode", "target_temp_k"],
     "Theta-Phi": ["tp_b_oe", "theta_start_deg", "theta_stop_deg", "theta_step_deg",
                   "phi_start_deg", "phi_stop_deg", "phi_step_deg",
@@ -211,7 +212,7 @@ LABELS = {
     "magnet_temp_max_k": "Mıknatıs maks. sıcaklık (K)", "magnet_temp_max_rise_k": "Mıknatıs maks. artış (K)",
     "axis_order": "Eksen sırası", "field_segments_oe": "Tarama parçaları (Oe)",
     "adaptive_fine_step_oe": "Adaptive ince adım",
-    "b_start_oe": "|B| başlangıç", "b_stop_oe": "|B| bitiş", "b_step_oe": "|B| adım",
+    "b_segments_oe": "|B| tarama parçaları (Oe)",
     "theta_deg": "θ (theta)", "phi_deg": "φ (phi)", "return_field_to_zero": "Bitince alanı sıfırla",
     "tp_b_oe": "|B| (sabit)", "theta_start_deg": "θ başlangıç", "theta_stop_deg": "θ bitiş",
     "theta_step_deg": "θ adım", "phi_start_deg": "φ başlangıç", "phi_stop_deg": "φ bitiş", "phi_step_deg": "φ adım",
@@ -297,16 +298,17 @@ HELP = {
                          "None olsa bile 7.0 K'nin üstünde deney her zaman durur.",
     "magnet_temp_max_rise_k": "Mıknatıs sıcaklığı deney başına göre bu kadar artarsa deney durur. None = kontrol yok.",
     # Field
-    "field_segments_oe": "Tablodaki her satır bir tarama parçası: eksen, başla, bitir (dahil), adım. "
-                         "Azalan parça için adımı negatif ver, ör. 100 → -100, adım -20. "
+    "field_segments_oe": "Tablodaki her satır bir eksen: başla, sonra adım, bitir (dahil) ikilileri; her parça bir "
+                         "öncekinin bittiği yerden devam eder. Ör. 0,50,1000,100,3000 = 0'dan 1000'e 50'şer, sonra "
+                         "3000'e 100'er Oe. Ondalık için nokta (0.5). Azalan parça için adımı negatif ver, ör. 100,-20,-100. "
                          "Eksenler tablodaki sırayla taranır; bir eksen taranırken diğer ikisi 0 Oe'de tutulur.",
     "adaptive_fine_step_oe": "0 = kapalı. Açıksa: tablodaki (kaba) tarama bitince, rezonansın hızlı değiştiği ya da "
                              "bulunamadığı iki komşu nokta arası bu adımla yeniden ölçülür (aynı dosyaya). "
                              "Kaba adımdan küçük olmalı. Ör. kaba 100 Oe, ince 20 Oe.",
     # Vector
-    "b_start_oe": "|B| taramasının başlangıcı. Yön theta/phi ile verilir.",
-    "b_stop_oe": "|B| taramasının sonu (dahil).",
-    "b_step_oe": "|B| adımı. Azalan tarama için negatif ver.",
+    "b_segments_oe": "|B| değerleri: başla, sonra adım, bitir (dahil) ikilileri. Ör. 0,50,1000,100,3000 = 0'dan 1000'e "
+                     "50'şer, sonra 3000'e 100'er Oe. Ondalık için nokta (0.5). Azalan parça için adımı "
+                     "negatif ver. Yön theta/phi ile verilir.",
     "theta_deg": "Polar açı: +Z ekseninden ölçülür (0 = +Z, 90 = XY düzlemi).",
     "phi_deg": "Azimut açısı: XY düzleminde +X ekseninden +Y'ye doğru ölçülür.",
     "return_field_to_zero": "Açıksa deney bitince / durunca bütün eksenler 0 Oe'ye indirilir.",
@@ -362,7 +364,6 @@ UNITS = {
     "field_poll_s": ("s", 0.05, 60, 2, 0.5), "field_settle_s": ("s", 0, 3600, 1, 1),
     "field_timeout_s": ("s", 1, 36000, 0, 10),
     "adaptive_fine_step_oe": ("Oe", 0, _OE, 3, 1),
-    "b_start_oe": ("Oe", 0, _OE, 3, 10), "b_stop_oe": ("Oe", 0, _OE, 3, 10), "b_step_oe": ("Oe", -_OE, _OE, 3, 1),
     "theta_deg": ("°", 0, 180, 3, 5), "phi_deg": ("°", -360, 360, 3, 5),
     "tp_b_oe": ("Oe", 0, _OE, 3, 10),
     "theta_start_deg": ("°", 0, 180, 3, 5), "theta_stop_deg": ("°", 0, 180, 3, 5),

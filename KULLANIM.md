@@ -43,19 +43,32 @@ attoDRY `192.168.1.1`, VNA `10.1.13.62`. Adresler değişirse kodu değil, GUI'd
 ## 3. Ekran
 
 ```
-┌ [Bağlan] [Bağlantıyı kes] ● attoDRY ● VNA ● RF ● Deney ● Alarm   İş 2/5 ▓▓▓░░ kalan…   [⏸ PAUSE] [■ ABORT] ┐  ← her sekmede sabit
-├ Ana Sayfa │ Deney │ Grafikler │ Kuyruk │ Manuel │ Veri │ Ayarlar ──────────────────────────────────────┤
-│                                                                                                     │
-│                                (seçili sekmenin içeriği)                                             │
+┌ Ana Sayfa   Dosya   Deney   Pencere   Cihaz   Ayarlar ─────────────────────────────────────────────────────────┐  ← menüler
+├ [Bağlan] [Bağlantıyı kes] ● attoDRY ● VNA ● RF ● Deney ● Alarm   İş 2/5 ▓▓▓░░ kalan…   [⏸ PAUSE] [■ ABORT] ┤  ← her sayfada sabit
+├ Deney › Field ───────────────────────────────────────────────────────────────────────────────────────┤  ← şu an açık sayfa
+│                                (seçili sayfanın içeriği)                                             │
 └─────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+Sayfalar en üstteki menülerden açılır; farenin bir menü başlığının üstüne gelmesi yeter, tıklamak gerekmez:
+
+| Menü | İçinde |
+|---|---|
+| **Ana Sayfa** | Tıklayınca Ana Sayfa |
+| **Dosya** | Ayar yükle / kaydet, Çık |
+| **Deney** | Field, Vector \|B\|, Theta-Phi, Power, Temperature: seçtiğin deneyin ayar sayfası açılır (deney sürerken tür değişmez) |
+| **Pencere** | Grafikler, Kuyruk, Veri, Geçmiş |
+| **Cihaz** | Bağlan, Bağlantıyı kes, Manuel |
+| **Ayarlar** | Tıklayınca Ayarlar sayfası |
+
+Aşağıda "sekme" geçen yerler bu sayfalar demek.
 
 | Sekme | Ne var |
 |---|---|
 | **Ana Sayfa** | Kriyostat şeması (her parça kendi sıcaklığıyla etiketli; renk: mavi soğuk → kırmızı sıcak), 3B alan göstergesi (X-Y-Z'de alan oku, \|B\|, θ, φ ve son yönlerin pembe izi), büyük göstergeler (Sample T, Mıknatıs T, \|B\|, RF), Setpoint/VTI/Isıtıcı/Bx/By/Bz, alarmlar, **Şu an** (adım şeridi) ve sıcaklık grafiği (sağ üstteki listeden: son 3 saat, 24 saat ya da 7 gün; uzun aralıklar kriyostat kayıt defterinden okunur). Sadece bakmak için; ayar yok. |
-| **Deney** | Üstte deney türü butonları → numune → o deneyin ayarları → temel VNA (merkez, span, nokta, IFBW, güç). Sağda: hazır ayar, ön izleme, **ARM + START**, **+ Kuyruğa ekle**, **Seri üret…**, son ölçümü aç. |
+| **Deney** | Deney menüsünden seçilen deney: numune → o deneyin ayarları → temel VNA (merkez, span, nokta, IFBW, güç). Sağda: hazır ayar, ön izleme, **ARM + START**, **+ Kuyruğa ekle**, **Seri üret…**, **Dizini görüntüle** (ölçülecek noktaların grafiği: x = nokta #, y = alan / açı / güç / sıcaklık), son ölçümü aç. |
 | **Grafikler** | Canlı trace, harita ve rezonans takibi. |
-| **Kuyruk** | Sıradaki işler, ▲▼ Sil, **ARM + KUYRUĞU BAŞLAT**. |
+| **Kuyruk** | Solda sıradaki işler, ▲▼ Sil, **ARM + KUYRUĞU BAŞLAT**. Sağda **Adım ekle**: Bekle, Sıcaklığa git, Alanı sıfırla, RF kapat (seçili işin arkasına eklenir). |
 | **Manuel** | Elle sıcaklık, alan ve RF. |
 | **Veri** | Eski ölçümleri açıp aynı grafiklerle incelemek. |
 | **Ayarlar** | Seyrek değişenler: VNA (zayıflatıcılar, averaging, state), Sıcaklık, Mıknatıs (sınırlar!), Alarmlar, Bağlantı / Çıktı, Log. |
@@ -85,7 +98,7 @@ attoDRY `192.168.1.1`, VNA `10.1.13.62`. Adresler değişirse kodu değil, GUI'd
 
 ## 5. Tek bir deney çalıştırmak
 
-1. **Deney** sekmesinde üstteki butonlardan deneyi seç; altında sadece o deneyin ayarları görünür.
+1. **Deney** menüsünden deneyi seç; sadece o deneyin ayarları görünür.
 2. Ayarları ve temel VNA değerlerini gir. Seyrek değişenler **Ayarlar** sekmesinde:
    **VNA** (zayıflatıcılar, averaging, state), **Sıcaklık** (tolerans, bekleme süreleri),
    **Mıknatıs** (tolerans, sınırlar), **Bağlantı / Çıktı** (klasör, dosya adı).
@@ -101,8 +114,8 @@ attoDRY `192.168.1.1`, VNA `10.1.13.62`. Adresler değişirse kodu değil, GUI'd
 
 | Deney | Ne tarar | Önemli ayarlar |
 |---|---|---|
-| **Field** | Eksenleri sırayla; taranmayan eksenler 0 Oe | **Tarama parçaları** tablosu: her satır eksen / başla / bitir (dahil) / adım. **+ Parça** bir öncekinin bittiği yerden devam eder. Ör. ileri-geri: Z 0→100 adım 10, Z 100→0 adım -10. Eksenler tablodaki sırayla taranır. **Adaptive ince adım** (0 = kapalı): aşağıya bak. |
-| **Vector \|B\|** | Sabit yönde \|B\| büyüklüğü | `b_start/stop/step_oe`, **θ (theta)** (+Z'den), **φ (phi)** (+X'ten +Y'ye) |
+| **Field** | Eksenleri sırayla; taranmayan eksenler 0 Oe | **Tarama parçaları** tablosu: her satır bir eksen, yanına önce başlangıç, sonra adım, bitir (dahil) ikilileri yazılır; her parça bir öncekinin bittiği yerden devam eder. Ör. `0,50,1000,100,3000` = 0'dan 1000'e 50'şer, sonra 3000'e 100'er Oe (1000 iki kez ölçülmez, toplam 41 nokta). İleri-geri: `0,10,100,-10,0`. Ondalık için nokta: `0,0.1,0.5`. Yazdıktan sonra **Dizini görüntüle** ile kontrol et. **+ Eksen** tabloda olmayan ekseni ekler; eksenler tablodaki sırayla taranır (▲▼ ile sırayı değiştir). **Adaptive ince adım** (0 = kapalı): aşağıya bak. |
+| **Vector \|B\|** | Sabit yönde \|B\| büyüklüğü | **\|B\| tarama parçaları**: Field ile aynı yazım, ör. `0,50,1000,100,3000`; **θ (theta)** (+Z'den), **φ (phi)** (+X'ten +Y'ye) |
 | **Theta-Phi** | Sabit \|B\|'de açılar; θ dış, φ iç döngü | **|B| (sabit)**, `theta_*`, `phi_*`. Bir açıyı sabit tutmak için başla = bitir |
 | **Power** | Sabit sıcaklıkta VNA gücü | `power_start/stop/step`, **Maks. kaynak gücü** (güvenlik sınırı) |
 | **Temperature** | Sıcaklık aralığı | **Sıcaklık başlangıç / bitiş (dahil) / adım** (Power gibi). Soğutarak taramak için adımı negatif ver (10 → 2 K, adım -0.5); tek sıcaklık için başlangıç = bitiş. **Bitince geri dön**. Eski kayıtlardaki eşit aralıklı listeler otomatik çevrilir; düzensiz eski listeler kuyrukta aynen çalışır. |
@@ -175,7 +188,7 @@ o işleri kuyruğun sonuna ⏳ olarak ekler. Her iş eklenmeden önce kontrol ed
 Aynı plan tekrar yüklenirse seri adlarının sonuna saat eklenir (seriler karışmasın).
 Aynı ölçüm dizisini haftaya tekrar kurmak ya da plan dosyasını arkadaşınla paylaşmak için.
 
-### Yardımcı adımlar (+ Adım ▾)
+### Yardımcı adımlar (Kuyruk sayfasının sağı: Adım ekle)
 
 Deney olmayan adımlar; seçili işin arkasına eklenir:
 

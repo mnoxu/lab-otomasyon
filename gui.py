@@ -147,9 +147,10 @@ def summary(label, cfg):
     if getattr(cfg, "series", ""):
         label = f"⟨{cfg.series} #{cfg.series_index}⟩ {label}"
     if kind == "field":
-        detail = ", ".join(f"{a}: {cfg.field_segments_oe.get(a)}" for a in cfg.axis_order) + " Oe"
+        detail = "; ".join(f"{a}: {sweeps.format_segments(cfg.field_segments_oe.get(a, []))}"
+                           for a in cfg.axis_order) + " Oe"
     elif kind == "vector":
-        detail = f"|B| {cfg.b_start_oe:g}→{cfg.b_stop_oe:g}/{cfg.b_step_oe:g} Oe, θ={cfg.theta_deg:g}° φ={cfg.phi_deg:g}°"
+        detail = f"|B| {sweeps.format_segments(cfg.b_segments_oe)} Oe, θ={cfg.theta_deg:g}° φ={cfg.phi_deg:g}°"
     elif kind == "theta_phi":
         detail = (f"|B|={cfg.tp_b_oe:g} Oe, θ {cfg.theta_start_deg:g}→{cfg.theta_stop_deg:g}/{cfg.theta_step_deg:g}°, "
                   f"φ {cfg.phi_start_deg:g}→{cfg.phi_stop_deg:g}/{cfg.phi_step_deg:g}°")
@@ -169,7 +170,12 @@ def summary(label, cfg):
 STYLE = """
 QWidget { background: #161a1f; color: #d6dde6; font-family: Segoe UI; font-size: 10pt; }
 QMainWindow::separator { background: #161a1f; width: 6px; height: 6px; }
-QMenuBar { background: #12151a; }
+QMenuBar { background: #12151a; font-size: 11pt; }
+QMenuBar::item { padding: 6px 14px; }
+QMenu { font-size: 10.5pt; }
+QMenu::item { padding: 6px 28px 6px 18px; }
+QLabel#pagetitle { color: #ffffff; font-size: 13pt; font-weight: bold; padding: 8px 14px;
+                   border-bottom: 1px solid #323a44; }
 QMenuBar::item:selected, QMenu::item:selected { background: #2b4a66; }
 QMenu { background: #1e2329; border: 1px solid #323a44; }
 QToolBar { background: #12151a; border: none; spacing: 6px; padding: 4px; }
@@ -374,17 +380,19 @@ def norm(x):
 
 
 class SegmentTable(QtWidgets.QWidget):
-    """Field taraması: her satır bir parça (eksen, başla, bitir, adım). Eksenler tablodaki sırayla taranır."""
+    """Field taraması: her satır bir eksen ve parçaları (başla, adım, bitir, adım, bitir, …):
+    '0,50,1000,100,3000' = 0→1000 50'şer, 1000→3000 100'er. Eksenler tablodaki sırayla taranır."""
     changed = QtCore.Signal()
 
     def __init__(self):
         super().__init__()
         v = QtWidgets.QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
-        self.table = QtWidgets.QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Eksen", "Başla (Oe)", "Bitir (Oe)", "Adım (Oe)"])
+        self.table = QtWidgets.QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["Eksen", "Parçalar: başla, adım, bitir, adım, bitir, … (Oe)"])
         self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.table.setMinimumHeight(160)
         self.table.setAlternatingRowColors(True)
@@ -393,10 +401,10 @@ class SegmentTable(QtWidgets.QWidget):
         v.addWidget(self.table)
         h = QtWidgets.QHBoxLayout()
         for text, slot, help_text in (
-                ("+ Parça", lambda: self.add_row(), "Sona bir parça ekler (bir öncekinin bittiği yerden devam eder)."),
-                ("Sil", self.remove_row, "Seçili parçayı siler."),
-                ("▲", lambda: self.move(-1), "Seçili parçayı yukarı alır."),
-                ("▼", lambda: self.move(1), "Seçili parçayı aşağı alır.")):
+                ("+ Eksen", lambda: self.add_row(), "Tabloda olmayan bir ekseni sona ekler."),
+                ("Sil", self.remove_row, "Seçili ekseni siler."),
+                ("▲", lambda: self.move(-1), "Seçili ekseni bir öne alır (önce o taranır)."),
+                ("▼", lambda: self.move(1), "Seçili ekseni bir arkaya alır.")):
             button = QtWidgets.QPushButton(text)
             button.setToolTip(help_text)
             button.clicked.connect(slot)
@@ -404,19 +412,15 @@ class SegmentTable(QtWidgets.QWidget):
         v.addLayout(h)
 
     def raw(self, row):
-        return (self.table.cellWidget(row, 0).currentText(),
-                [self.table.item(row, c).text() if self.table.item(row, c) else "" for c in (1, 2, 3)])
+        item = self.table.item(row, 1)
+        return self.table.cellWidget(row, 0).currentText(), item.text() if item else ""
 
-    def add_row(self, axis=None, seg=None, row=None):
+    def add_row(self, axis=None, text=None, row=None):
         n = self.table.rowCount()
-        if seg is None:
-            axis, seg = "Z", ("0", "30", "10")
-            if n:      # bir öncekinin bittiği yerden, aynı genişlik ve adımla devam
-                axis, (a, b, step) = self.raw(n - 1)
-                try:
-                    seg = (f"{float(b):g}", f"{2 * float(b) - float(a):g}", step)
-                except ValueError:
-                    seg = (a, b, step)
+        if axis is None:
+            used = self.axes()
+            axis = next((a for a in "ZXY" if a not in used), "Z")
+            text = "0,10,30"
         row = n if row is None else row
         self.table.blockSignals(True)
         self.table.insertRow(row)
@@ -425,9 +429,7 @@ class SegmentTable(QtWidgets.QWidget):
         combo.setCurrentText(axis)
         combo.currentTextChanged.connect(lambda _: self.changed.emit())
         self.table.setCellWidget(row, 0, combo)
-        for c, value in enumerate(seg, start=1):
-            text = f"{value:g}" if isinstance(value, (int, float)) else str(value)
-            self.table.setItem(row, c, QtWidgets.QTableWidgetItem(text))
+        self.table.setItem(row, 1, QtWidgets.QTableWidgetItem(text))
         self.table.blockSignals(False)
         self.changed.emit()
 
@@ -439,10 +441,10 @@ class SegmentTable(QtWidgets.QWidget):
     def move(self, step):
         row = self.table.currentRow()
         if 0 <= row < self.table.rowCount() and 0 <= row + step < self.table.rowCount():
-            axis, seg = self.raw(row)
+            axis, text = self.raw(row)
             self.blockSignals(True)
             self.table.removeRow(row)
-            self.add_row(axis, seg, row + step)
+            self.add_row(axis, text, row + step)
             self.blockSignals(False)
             self.table.selectRow(row + step)
             self.changed.emit()
@@ -458,26 +460,21 @@ class SegmentTable(QtWidgets.QWidget):
     def value(self):
         segments = {"X": [], "Y": [], "Z": []}
         for row in range(self.table.rowCount()):
-            axis, texts = self.raw(row)
+            axis, text = self.raw(row)
             try:
-                seg = tuple(float(t.replace(",", ".")) for t in texts)
-            except ValueError:
-                raise ValueError(f"satır {row + 1}: sayı değil {texts}")
-            try:
-                sweeps.build_points([seg])
+                segments[axis] += sweeps.parse_segments(text)
             except ValueError as error:
-                raise ValueError(f"satır {row + 1}: {error}")
-            segments[axis].append(tuple(int(v) if v == int(v) else v for v in seg))
+                raise ValueError(f"{axis} satırı: {error}")
         if not any(segments.values()):
-            raise ValueError("en az bir parça gir")
+            raise ValueError("en az bir eksen gir")
         return segments
 
     def set_value(self, segments, order=None):
         self.blockSignals(True)
         self.table.setRowCount(0)
         for axis in order or ["X", "Y", "Z"]:
-            for seg in (segments or {}).get(axis, []):
-                self.add_row(axis, seg)
+            if (segments or {}).get(axis):
+                self.add_row(axis, sweeps.format_segments(segments[axis]))
         self.blockSignals(False)
         self.changed.emit()
 
@@ -607,6 +604,91 @@ class TraceGrid(QtWidgets.QWidget):
 def trace_text(cfg):
     """Onay penceresi için: ölçülecek trace'ler."""
     return ", ".join(cfg.selected_traces) if cfg.selected_traces else "VNA'daki mevcut trace'ler (deney başında okunur)"
+
+
+class HoverMenus(QtCore.QObject):
+    """Menü çubuğu: fare bir başlığın üstüne gelince menüsü tıklamadan açılır."""
+
+    def eventFilter(self, bar, event):
+        if event.type() == QtCore.QEvent.MouseMove and not any(m.isVisible() for m in bar.findChildren(QtWidgets.QMenu)):
+            action = bar.actionAt(event.position().toPoint())
+            if action is not None and action.menu() is not None:
+                bar.setActiveAction(action)
+        return False
+
+
+class SphereDiagram(QtWidgets.QWidget):
+    """Küresel koordinatlar (r, θ, φ) çizimi: eğik izdüşüm, x sol-aşağı, y sağa, z yukarı.
+    Kodla çizilir: her boyda keskin, renkler temadan. Tanım sweeps.spherical_to_cartesian_oe ile aynı."""
+    THETA, PHI, R, K = np.radians(38), np.radians(55), 0.85, 0.55    # K: x ekseninin kısalma oranı
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(140)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
+
+    def paintEvent(self, event):
+        k, c45 = self.K, np.sqrt(0.5)
+        u_min, u_max, v_min, v_max = -k * c45 * 1.12 - 0.1, 1.35, -1.25, k * c45 * 1.12 + 0.1
+        s = min(self.width() / (u_max - u_min), self.height() / (v_max - v_min))
+        ox = (self.width() - s * (u_max + u_min)) / 2
+        oy = (self.height() - s * (v_max + v_min)) / 2
+
+        def at(x, y, z):
+            return QtCore.QPointF(ox + s * (y - k * x * c45), oy + s * (-z + k * x * c45))
+
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+
+        def pen(color, width=1.0, dashed=False):
+            q = QtGui.QPen(QtGui.QColor(col(color)), width)
+            if dashed:
+                q.setStyle(Qt.DashLine)
+            p.setPen(q)
+
+        def text(point, label, size=0.11, dx=0.0, dy=0.0):
+            font = QtGui.QFont("Times New Roman")
+            font.setItalic(True)
+            font.setPixelSize(max(10, int(s * size)))
+            p.setFont(font)
+            box = QtCore.QRectF(point.x() + dx * s - 60, point.y() + dy * s - 20, 120, 40)
+            p.drawText(box, Qt.AlignCenter, label)
+
+        pen("#323a44")                       # ızgara: arka duvar (yz), sol duvar (xz), zemin (xy)
+        n = 8
+        for i in range(n + 1):
+            f = i / n
+            for a, b in (((0, f, 0), (0, f, 1)), ((0, 0, f), (0, 1, f)), ((f, 0, 0), (f, 0, 1)),
+                         ((0, 0, f), (1, 0, f)), ((f, 0, 0), (f, 1, 0)), ((0, f, 0), (1, f, 0))):
+                p.drawLine(at(*a), at(*b))
+
+        pen("#d6dde6", 1.6)                  # eksenler
+        for end, label, d in (((1.12, 0, 0), "x", (-0.07, 0.06)), ((0, 1.12, 0), "y", (0.07, 0)),
+                              ((0, 0, 1.12), "z", (0, -0.08))):
+            p.drawLine(at(0, 0, 0), at(*end))
+            text(at(*end), label, 0.13, *d)
+
+        th, ph, r = self.THETA, self.PHI, self.R
+        tip = (r * np.sin(th) * np.cos(ph), r * np.sin(th) * np.sin(ph), r * np.cos(th))
+        foot = (tip[0], tip[1], 0)
+        pen("#4fa3e3", 1.4, dashed=True)     # vektör, izdüşümü ve düşey
+        for a, b in (((0, 0, 0), tip), (tip, foot), ((0, 0, 0), foot)):
+            p.drawLine(at(*a), at(*b))
+        pen("#4fa3e3", 1.6)
+        arc = lambda pts: p.drawPolyline(QtGui.QPolygonF([at(*q) for q in pts]))
+        arc([(0.3 * np.sin(a) * np.cos(ph), 0.3 * np.sin(a) * np.sin(ph), 0.3 * np.cos(a))
+             for a in np.linspace(0, th, 24)])                                     # θ: z ekseninden
+        arc([(0.22 * np.cos(b), 0.22 * np.sin(b), 0) for b in np.linspace(0, ph, 24)])   # φ: x ekseninden
+        cross = at(*tip)
+        p.drawLine(cross + QtCore.QPointF(-4, -4), cross + QtCore.QPointF(4, 4))
+        p.drawLine(cross + QtCore.QPointF(-4, 4), cross + QtCore.QPointF(4, -4))
+
+        pen("#d6dde6")
+        text(at(*tip), "(r, θ, φ)", 0.11, 0.2, -0.06)
+        text(at(*(v / 2 for v in tip)), "r", 0.12, -0.06, -0.04)
+        text(at(0.42 * np.sin(th / 2) * np.cos(ph), 0.42 * np.sin(th / 2) * np.sin(ph), 0.42 * np.cos(th / 2)), "θ")
+        text(at(0.36 * np.cos(ph / 2), 0.36 * np.sin(ph / 2), 0), "φ", 0.11, 0, 0.03)
+        p.end()
 
 
 class KindPicker(QtWidgets.QWidget):
@@ -971,8 +1053,11 @@ class MainWindow(QtWidgets.QMainWindow):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
         v.addWidget(self.build_header())
+        self.page_title = QtWidgets.QLabel(objectName="pagetitle")     # sekme çubuğu yok: hangi sayfadayız
+        v.addWidget(self.page_title)
         self.main_tabs = QtWidgets.QTabWidget(objectName="main")
         self.main_tabs.setDocumentMode(True)
+        self.main_tabs.tabBar().hide()          # sayfalar üstteki menülerden seçilir
         v.addWidget(self.main_tabs, 1)
         self.setCentralWidget(central)
 
@@ -993,11 +1078,47 @@ class MainWindow(QtWidgets.QMainWindow):
         self.main_tabs.currentChanged.connect(
             lambda i: self.history_page.load() if self.main_tabs.widget(i) is self.history_page else None)
 
-        menu = self.menuBar().addMenu("Dosya")
+        self.main_tabs.currentChanged.connect(lambda _: self.update_page_title())
+        self.kind.hide()                        # deney türü: Deney menüsünden
+        self.kind.currentTextChanged.connect(lambda _: self.update_page_title())
+        self.update_page_title()
+
+        bar = self.menuBar()
+        bar.setMouseTracking(True)
+        bar.hover_menus = HoverMenus(bar)
+        bar.installEventFilter(bar.hover_menus)
+        bar.addAction(t("Ana Sayfa")).triggered.connect(lambda: self.main_tabs.setCurrentWidget(self.page_home))
+        menu = bar.addMenu("Dosya")
         menu.addAction("Ayar yükle…", self.load_config).setShortcut(QtGui.QKeySequence.Open)    # Ctrl+O
         menu.addAction("Ayar kaydet…", self.save_config).setShortcut(QtGui.QKeySequence.Save)   # Ctrl+S
         menu.addSeparator()
         menu.addAction("Çık", self.close)
+        menu = bar.addMenu("Deney")
+        for kind in sweeps.KINDS:
+            menu.addAction(kind, lambda k=kind: self.show_experiment(k))
+        menu = bar.addMenu("Pencere")
+        for page, title in ((self.plots, "Grafikler"), (self.page_queue, "Kuyruk"),
+                            (self.viewer, "Veri"), (self.history_page, "Geçmiş")):
+            menu.addAction(title, lambda p=page: self.main_tabs.setCurrentWidget(p))
+        menu = bar.addMenu("Cihaz")
+        menu.addAction("Bağlan", self.connect_devices)
+        menu.addAction("Bağlantıyı kes", self.disconnect_devices)
+        menu.addSeparator()
+        menu.addAction("Manuel", lambda: self.main_tabs.setCurrentWidget(self.page_manual))
+        bar.addAction(t("Ayarlar")).triggered.connect(lambda: self.main_tabs.setCurrentWidget(self.page_settings))
+
+    def show_experiment(self, kind):
+        """Deney menüsü: o deneyin ayar sayfası. Deney sürerken tür değişmez (Deney sayfası yine açılır)."""
+        if self.kind.isEnabled():
+            self.kind.setCurrentText(kind)
+        self.main_tabs.setCurrentWidget(self.page_experiment)
+
+    def update_page_title(self):
+        page = self.main_tabs.currentWidget()
+        title = t(self.main_tabs.tabText(self.main_tabs.currentIndex()))
+        if page is self.page_experiment:
+            title += f"  ›  {self.kind.currentText()}"
+        self.page_title.setText(title)
 
     def build_header(self):
         """Her sekmede görünen şerit: acil durumda ABORT aranmaz."""
@@ -1238,6 +1359,11 @@ class MainWindow(QtWidgets.QMainWindow):
             row.addWidget(button)
             self.queue_buttons.append(button)
         rv.addLayout(row)
+        plan_btn = QtWidgets.QPushButton("📈 Dizini görüntüle")
+        plan_btn.setToolTip("<p>Formdaki tarama parçalarıyla ölçülecek noktaları grafikte gösterir: "
+                            "x = nokta numarası, y = alan (Oe) / açı / güç / sıcaklık. Hiçbir cihaza dokunmaz.</p>")
+        plan_btn.clicked.connect(self.show_plan)
+        rv.addWidget(plan_btn)
 
         rv.addSpacing(10)
         rv.addWidget(QtWidgets.QLabel("SON ÖLÇÜM", objectName="cardtitle"))
@@ -1258,7 +1384,13 @@ class MainWindow(QtWidgets.QMainWindow):
                               "tek grafikte üst üste gösterir; CSV olarak kaydedilebilir.</p>")
         series_btn.clicked.connect(self.open_series_summary)
         rv.addWidget(series_btn)
-        rv.addStretch(1)
+
+        rv.addSpacing(10)
+        rv.addWidget(QtWidgets.QLabel("KOORDİNATLAR", objectName="cardtitle"))
+        sphere = SphereDiagram()
+        sphere.setToolTip("<p>Theta-Phi ve Vector |B| deneylerinde: r = |B|, θ z ekseninden, "
+                          "φ x ekseninden (xy düzleminde) ölçülür.</p>")
+        rv.addWidget(sphere, 1)
         right.setMinimumWidth(340)
         h.addWidget(right, 2)
 
@@ -1460,7 +1592,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def build_queue(self):
         """Deney kuyruğu: Deney sekmesinde '+ Kuyruğa ekle' ile dolar, sırayla koşturulur."""
         page = QtWidgets.QWidget()
-        v = QtWidgets.QVBoxLayout(page)
+        h = QtWidgets.QHBoxLayout(page)
+        left = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(left)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.addWidget(QtWidgets.QLabel("KUYRUK", objectName="cardtitle"))
         v.addWidget(QtWidgets.QLabel(
             "Deney sekmesinde ayarla → '+ Kuyruğa ekle'. Bir iş hata verir ya da ABORT edilirse kuyruk durur. "
             "Çift tık: işin ayarlarını Deney sekmesine getirir.", objectName="caption", wordWrap=True))
@@ -1472,22 +1608,29 @@ class MainWindow(QtWidgets.QMainWindow):
         self.queue_info.setToolTip("<p>EN AZ süre: alan rampası ve sıcaklığın oturması dahil değil.</p>")
         v.addWidget(self.queue_info)
 
+        # Sağda: deney olmayan yardımcı adımlar
+        right = QtWidgets.QFrame(objectName="card")
+        rv = QtWidgets.QVBoxLayout(right)
+        rv.addWidget(QtWidgets.QLabel("ADIM EKLE", objectName="cardtitle"))
+        rv.addWidget(QtWidgets.QLabel("Seçili işin arkasına (seçim yoksa sona) eklenir. Ör. gece kuyruğu: "
+                                      "Field → 10 K'ye git → Power → 1.65 K'ye git.", objectName="caption",
+                                      wordWrap=True))
+        for icon, label, help_text in (
+                ("⏱", "Bekle", "Belirtilen dakika kadar bekler (ABORT/PAUSE çalışır)."),
+                ("🌡", "Sıcaklığa git", "Sample setpoint'ini yazar ve sıcaklık oturana kadar bekler "
+                                       "(tolerans ve süreler: Ayarlar → Sıcaklık)."),
+                ("🧲", "Alanı sıfırla", "Bütün eksenleri 0 Oe'ye indirir ve oturduğunu doğrular."),
+                ("📡", "RF kapat", "VNA RF çıkışını kapatır ve doğrular.")):
+            rv.addSpacing(6)
+            button = QtWidgets.QPushButton(f"{icon}  {t(label)}" + ("…" if sweeps.QUEUE_STEPS[label] else ""))
+            button.setMinimumHeight(36)
+            button.clicked.connect(lambda _=False, l=label: self.queue_add_step(l))
+            rv.addWidget(button)
+            rv.addWidget(QtWidgets.QLabel(help_text, objectName="caption", wordWrap=True))
+            self.queue_buttons.append(button)
+        rv.addStretch(1)
+
         row = QtWidgets.QHBoxLayout()
-        steps = QtWidgets.QToolButton(text="+ Adım ▾", popupMode=QtWidgets.QToolButton.InstantPopup)
-        steps.setToolTip("<p>Deney olmayan yardımcı adım ekler (seçili işin arkasına). Ör. gece kuyruğu: "
-                         "Field → 10 K'ye git → Power → 1.65 K'ye git.</p>")
-        menu = QtWidgets.QMenu(steps, toolTipsVisible=True)
-        for label, help_text in (
-                ("Bekle", "Belirtilen dakika kadar bekler (ABORT/PAUSE çalışır)."),
-                ("Sıcaklığa git", "Sample setpoint'ini yazar ve sıcaklık oturana kadar bekler "
-                                  "(tolerans ve süreler: Ayarlar → Sıcaklık)."),
-                ("Alanı sıfırla", "Bütün eksenleri 0 Oe'ye indirir ve oturduğunu doğrular."),
-                ("RF kapat", "VNA RF çıkışını kapatır ve doğrular.")):
-            menu.addAction(label + ("…" if sweeps.QUEUE_STEPS[label] else ""),
-                           lambda l=label: self.queue_add_step(l)).setToolTip(help_text)
-        steps.setMenu(menu)
-        row.addWidget(steps)
-        self.queue_buttons.append(steps)
         for text, slot, help_text in (
                 ("▲", lambda: self.queue_move(-1), "Seçili işi bir öne alır."),
                 ("▼", lambda: self.queue_move(1), "Seçili işi bir arkaya alır."),
@@ -1530,6 +1673,8 @@ class MainWindow(QtWidgets.QMainWindow):
         row.addWidget(self.queue_arm)
         row.addWidget(self.btn_queue_start)
         v.addLayout(row)
+        h.addWidget(left, 3)
+        h.addWidget(right, 2)
         return page
 
     # ------------------------------------------------------------------ config <-> form
@@ -1572,7 +1717,8 @@ class MainWindow(QtWidgets.QMainWindow):
                     print(f"UYARI: {name}={value} izin verilen aralık/hassasiyet dışında, {widget.value()} yapıldı.")
             else:
                 widget.blockSignals(True)
-                widget.setText(value if isinstance(value, str) else
+                widget.setText(sweeps.format_segments(value) if name == "b_segments_oe" else
+                               value if isinstance(value, str) else
                                str(value) if isinstance(value, (int, float)) else repr(value))
                 widget.blockSignals(False)
         self.field_changed(name)
@@ -1600,6 +1746,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if isinstance(widget, QtWidgets.QAbstractSpinBox):
                 return type(default)(widget.value())
             text = shown.strip()
+            if name == "b_segments_oe":
+                return sweeps.parse_segments(text)
             if isinstance(default, str):
                 return text
             if isinstance(default, int):
@@ -2485,6 +2633,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.refresh_queue()
         self.queue_list.setCurrentRow(len(self.queue) - 1)
+        QtWidgets.QMessageBox.information(self, "Kuyruğa eklendi",
+                                          f"{item_text(self.queue[-1])}\n\nKuyrukta {len(self.queue)} iş var.")
 
     def queue_to_form(self):
         item = self.selected()
@@ -2729,6 +2879,37 @@ class MainWindow(QtWidgets.QMainWindow):
             dialog = NoteDialog(items, self)
             dialog.show()
             self.notices["not"] = dialog
+
+    def show_plan(self):
+        """Dizini görüntüle: formdaki ayarlarla ölçülecek hedefler, ölçüm sırasıyla (modsuz pencere)."""
+        label = self.kind.currentText()
+        try:
+            cfg = self.get_config()
+            ylabel, curves = sweeps.sweep_plan(cfg, sweeps.KINDS[label])
+        except Exception as error:
+            QtWidgets.QMessageBox.warning(self, "Dizin", str(error))
+            return
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle(f"Dizin: {label}")
+        dialog.resize(900, 520)
+        v = QtWidgets.QVBoxLayout(dialog)
+        total = max((xs[-1] for _, xs, _ in curves if xs), default=0)
+        note = (" · adaptive ince noktalar hariç" if sweeps.KINDS[label] == "field" and cfg.adaptive_fine_step_oe > 0
+                else "")
+        v.addWidget(QtWidgets.QLabel(f"{total} nokta{note}", objectName="caption"))
+        plot = pg.PlotWidget()
+        plot.setLabel("bottom", "Nokta #")
+        plot.setLabel("left", ylabel)
+        plot.showGrid(x=True, y=True, alpha=0.3)
+        plot.addLegend()
+        colors = [col(c) for c in ("#4fa3e3", "#4fe3c1", "#f2c12e")]
+        for i, (name, xs, ys) in enumerate(curves):
+            color = colors[i % len(colors)]
+            plot.plot(xs, ys, pen=pg.mkPen(color, width=1.5), symbol="o", symbolSize=5,
+                      symbolBrush=color, symbolPen=None, name=name)
+        v.addWidget(plot, 1)
+        self.plan_window = dialog          # modsuz: formu değiştirip tekrar açılabilir
+        dialog.show()
 
     def open_series_summary(self):
         try:

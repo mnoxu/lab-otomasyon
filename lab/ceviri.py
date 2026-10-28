@@ -542,7 +542,15 @@ EN = {
     "Birden fazla eksen sıfırdan farklıyken (vektör alan) toplam |B| için üst sınır; donanım sınırı 10000 Oe (1 T), burası ancak daha küçük olabilir. None = donanım sınırı. TEK EKSENLİ hedefe uygulanmaz: Z tek başına 9 T'ye çıkabilir.": "Upper limit for the total |B| when more than one axis is non-zero (vector field); the hardware limit is 10000 Oe (1 T), this can only be smaller. None = hardware limit. Not applied to a SINGLE-AXIS target: Z alone can go up to 9 T.",
     "Mıknatıs sıcaklığı bunu aşarsa deney durur; quench sıcaklığından (7.9 K) küçük olmalı. None olsa bile 7.0 K'nin üstünde deney her zaman durur.": "If the magnet temperature exceeds this, the run stops; must be below the quench temperature (7.9 K). Even if None, a run always stops above 7.0 K.",
     "Mıknatıs sıcaklığı deney başına göre bu kadar artarsa deney durur. None = kontrol yok.": "If the magnet temperature rises by this much compared to the start of the run, the run stops. None = no check.",
-    "Tablodaki her satır bir tarama parçası: eksen, başla, bitir (dahil), adım. Azalan parça için adımı negatif ver, ör. 100 → -100, adım -20. Eksenler tablodaki sırayla taranır; bir eksen taranırken diğer ikisi 0 Oe'de tutulur.": "Each row in the table is a sweep segment: axis, start, stop (inclusive), step. For a decreasing segment give a negative step, e.g. 100 → -100, step -20. Axes are swept in table order; while one axis is swept, the other two are held at 0 Oe.",
+    "Tablodaki her satır bir eksen: başla, sonra adım, bitir (dahil) ikilileri; her parça bir öncekinin bittiği yerden devam eder. Ör. 0,50,1000,100,3000 = 0'dan 1000'e 50'şer, sonra 3000'e 100'er Oe. Ondalık için nokta (0.5). Azalan parça için adımı negatif ver, ör. 100,-20,-100. Eksenler tablodaki sırayla taranır; bir eksen taranırken diğer ikisi 0 Oe'de tutulur.":
+        "Each row in the table is an axis: start, then step, stop (inclusive) pairs; each segment continues "
+        "from where the previous one ended. E.g. 0,50,1000,100,3000 = 0 to 1000 in steps of 50, then to 3000 in steps of 100 Oe. "
+        "Use a dot for decimals (0.5). For a decreasing segment give a negative step, e.g. 100,-20,-100. "
+        "Axes are swept in table order; while one axis is swept, the other two are held at 0 Oe.",
+    "|B| değerleri: başla, sonra adım, bitir (dahil) ikilileri. Ör. 0,50,1000,100,3000 = 0'dan 1000'e 50'şer, sonra 3000'e 100'er Oe. Ondalık için nokta (0.5). Azalan parça için adımı negatif ver. Yön theta/phi ile verilir.":
+        "|B| values: start, then step, stop (inclusive) pairs. E.g. 0,50,1000,100,3000 = 0 to 1000 "
+        "in steps of 50, then to 3000 in steps of 100 Oe. Use a dot for decimals (0.5). For a decreasing "
+        "segment give a negative step. The direction is set by theta/phi.",
     "0 = kapalı. Açıksa: tablodaki (kaba) tarama bitince, rezonansın hızlı değiştiği ya da bulunamadığı iki komşu nokta arası bu adımla yeniden ölçülür (aynı dosyaya). Kaba adımdan küçük olmalı. Ör. kaba 100 Oe, ince 20 Oe.": "0 = off. If on: after the (coarse) sweep in the table finishes, the interval between two neighbouring points where the resonance changes quickly or is not found is measured again with this step (into the same file). Must be smaller than the coarse step. E.g. coarse 100 Oe, fine 20 Oe.",
     "|B| taramasının başlangıcı. Yön theta/phi ile verilir.": "Start of the |B| sweep. The direction is given by theta/phi.",
     "|B| taramasının sonu (dahil).": "End of the |B| sweep (inclusive).",
@@ -679,6 +687,40 @@ EN = {
     "Ana Sayfa": "Home",
     "Manuel": "Manual",
     "Ayarlar": "Settings",
+    "Pencere": "Window",
+    "KUYRUK": "QUEUE",
+    "+ Eksen": "+ Axis",
+    "Dizini görüntüle": "View sweep plan",
+    "Dizin": "Sweep plan",
+    "Dizin: {0}": "Sweep plan: {0}",
+    "{0} nokta · adaptive ince noktalar hariç": "{0} points · adaptive fine points not included",
+    "Nokta #": "Point #",
+    "Manyetik alan (Oe)": "Magnetic field (Oe)",
+    "Açı (°)": "Angle (°)",
+    "RF güç (dBm)": "RF power (dBm)",
+    "Sıcaklık (K)": "Temperature (K)",
+    "Formdaki tarama parçalarıyla ölçülecek noktaları grafikte gösterir: x = nokta numarası, y = alan (Oe) / açı / güç / sıcaklık. Hiçbir cihaza dokunmaz.":
+        "Plots the points that will be measured with the segments in the form: x = point number, "
+        "y = field (Oe) / angle / power / temperature. Does not touch any instrument.",
+    "Parçalar: başla, adım, bitir, adım, bitir, … (Oe)": "Segments: start, step, stop, step, stop, … (Oe)",
+    "Tabloda olmayan bir ekseni sona ekler.": "Adds an axis that is not in the table yet.",
+    "Seçili ekseni siler.": "Deletes the selected axis.",
+    "Seçili ekseni bir öne alır (önce o taranır).": "Moves the selected axis up (it is swept first).",
+    "Seçili ekseni bir arkaya alır.": "Moves the selected axis down.",
+    "|B| tarama parçaları (Oe)": "|B| sweep segments (Oe)",
+    "{0} satırı: {1}": "{0} row: {1}",
+    "en az bir eksen gir": "enter at least one axis",
+    "ADIM EKLE": "ADD STEP",
+    "KOORDİNATLAR": "COORDINATES",
+    "Kuyruğa eklendi": "Added to queue",
+    "Kuyrukta {0} iş var.": "{0} jobs in the queue.",
+    "Seçili işin arkasına (seçim yoksa sona) eklenir. Ör. gece kuyruğu: Field → 10 K'ye git → Power → 1.65 K'ye git.":
+        "Added after the selected job (or at the end if none is selected). E.g. overnight queue: "
+        "Field → go to 10 K → Power → go to 1.65 K.",
+    "Theta-Phi ve Vector |B| deneylerinde: r = |B|, θ z ekseninden, φ x ekseninden (xy düzleminde) ölçülür.":
+        "In Theta-Phi and Vector |B| experiments: r = |B|, θ is measured from the z axis, "
+        "φ from the x axis (in the xy plane).",
+    "Cihaz": "Instrument",
     "Hedef (K)": "Target (K)",
     "kuruluyor…": "setting up…",
     "Okunuyor…": "Reading…",
