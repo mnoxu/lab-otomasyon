@@ -13,6 +13,9 @@ OE_PER_T = 10000.0
 HW_AXIS_MAX_OE = {"X": 10000, "Y": 10000, "Z": 90000}   # tek eksen: X/Y 1 T, Z 9 T
 HW_VECTOR_MAX_OE = 10000        # birden fazla eksen sıfırdan farklıysa toplam |B| en fazla 1 T
 RAMP_OE_PER_S = 40.0            # yaklaşık rampa hızı (9 T -> 0 ~ 2250 s); zaman aşımı ve süre tahmini için
+# Programın kendi rampası (sweeps.Experiment.set_xyz) en fazla bu hızla: mıknatısın fabrika rampası ~50 Oe/s
+# (RampRates 1. bölge, 3 eksen de 5 mT/s). Hoca kararı: 40 Oe/s üst sınır.
+FIELD_RAMP_MAX_OE_S = 40.0
 QUENCH_K = 7.9                  # mıknatıs bu sıcaklıkta quench olabilir
 MAGNET_TRIP_K = 7.0             # ayar ne olursa olsun bu sıcaklığın üstünde deney durur (quench'ten önce son emniyet)
 
@@ -274,11 +277,12 @@ class AttoDRY:
         except Exception:
             pass
 
-    def set_field_oe(self, axis, target_oe):
+    def set_field_oe(self, axis, target_oe, log=True):
         target_t = float(target_oe) / OE_PER_T
         self.sio.emit("$remote_set", {"interface": "magnet", "prop": "HSetPoint",
                                       "param": [AXIS_TO_ID[axis], target_t]})
-        print(f">>> {axis} TARGET = {target_oe:.3f} Oe ({target_t:.6f} T)")
+        if log:          # rampanın ara adımları log'u doldurmasın
+            print(f">>> {axis} TARGET = {target_oe:.3f} Oe ({target_t:.6f} T)")
 
     def read_field_oe(self, axis, timeout=3.0):
         magnet_id = AXIS_TO_ID[axis]

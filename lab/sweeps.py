@@ -10,7 +10,7 @@ from datetime import datetime
 import numpy as np
 
 from .attodry import (AXIS_TO_ID, START_FUNC, HW_AXIS_MAX_OE, HW_VECTOR_MAX_OE, RAMP_OE_PER_S, QUENCH_K,
-                      MAGNET_TRIP_K)
+                      MAGNET_TRIP_K, FIELD_RAMP_MAX_OE_S)
 from .vna import TRACE_DEFINITIONS, TRACE_FORMAT_INFO, validate_traces
 from .analysis import find_resonance
 
@@ -276,6 +276,17 @@ def check_target(cfg, xyz):
                              f"|B| = {b:.1f} Oe, birden fazla eksen açıkken sınır {limit:g} Oe ({who}).")
 
 
+RAMP_STEP_S = 0.5      # programın rampası: ara hedef bu sıklıkla gönderilir (40 Oe/s'de 20 Oe'lik adımlar)
+
+
+def field_rate(cfg):
+    """Alan rampa hızı (Oe/s): ayardaki değer, donanım üst sınırını (40) asla geçmez."""
+    rate = float(cfg.field_ramp_oe_s)
+    if not np.isfinite(rate) or rate <= 0:
+        raise ValueError(f"Alan rampa hızı {cfg.field_ramp_oe_s!r} Oe/s geçersiz: 0'dan büyük olmalı.")
+    return min(rate, FIELD_RAMP_MAX_OE_S)
+
+
 def ramp_timeout_s(cfg, start_oe, target_oe):
     """Alanın hedefe oturması için en uzun süre: zaman aşımı + rampa süresi x 1.5."""
     return cfg.field_timeout_s + abs(float(target_oe) - float(start_oe)) / RAMP_OE_PER_S * 1.5
@@ -437,9 +448,9 @@ class Experiment:
             self.field_targets = targets
         return dict(self.field_targets)
 
-    def set_axis(self, axis, target_oe):
-        """Tek ekseni değiştirir; diğer eksenlerin o anki hedefleriyle birlikte check_target'tan geçmeli.
-        Sıfıra indirmek her zaman serbest (güvenli kapanış hiçbir zaman engellenmesin)."""
+    def send_axis(self, axis, target_oe, log=True):
+        """Tek eksene hedefi HEMEN gönderir (mıknatıs kendi ~50 Oe/s rampasıyla gider); diğer eksenlerin o anki
+        hedefleriyle birlikte check_target'tan geçmeli. Sıfır her zaman serbest (güvenli kapanış engellenmesin)."""
         target_oe = float(target_oe)
         if target_oe != 0.0:
             xyz = self.current_targets()
@@ -450,18 +461,50 @@ class Experiment:
                 self.current_targets()
             except Exception as error:
                 print("Alan hedefleri okunamadı (sıfırlama yine gönderiliyor):", error)
-        self.atto.set_field_oe(axis, target_oe)
+        self.atto.set_field_oe(axis, target_oe, log=log)
         if self.field_targets is not None:
             self.field_targets[axis] = target_oe
 
+    def set_axis(self, axis, target_oe):
+        """Tek ekseni programın rampasıyla değiştirir (diğer eksenler yerinde)."""
+        try:
+            xyz = self.current_targets()
+        except Exception:
+            if float(target_oe) != 0.0:
+                raise
+            self.send_axis(axis, 0.0)      # hedefler okunamıyorsa bile sıfır gitsin
+            return
+        xyz[axis] = float(target_oe)
+        self.set_xyz(tuple(xyz[a] for a in "XYZ"))
+
     def set_xyz(self, xyz):
-        """Üç ekseni birden: önce hedefin tamamı kontrol edilir, sonra küçülen eksenler önce gönderilir
-        (ara durumlarda da |B| sınırı aşılmasın, ör. φ 90° -> 80° geçişi)."""
+        """Üç ekseni birlikte, Alan rampa hızıyla (en çok değişen eksen bu hızda) doğrusal götürür: her
+        RAMP_STEP_S'de ara hedef gönderilir. Doğru boyunca |B| uçlardakinden büyük olamaz, yani hedef sınırları
+        geçiyorsa ara noktalar da geçer. Her adımda küçülen eksenler önce gönderilir. ABORT her adımda çalışır;
+        durunca mıknatıs son ara hedefte kalır."""
         check_target(self.cfg, tuple(xyz))
         old = self.current_targets()
         new = dict(zip("XYZ", (float(v) for v in xyz)))
-        for axis in sorted("XYZ", key=lambda a: abs(new[a]) >= abs(old[a])):
-            self.set_axis(axis, new[axis])
+        rate = field_rate(self.cfg)
+        span = max(abs(new[a] - old[a]) for a in "XYZ")
+        steps = max(1, int(np.ceil(span / (rate * RAMP_STEP_S) - 1e-9)))
+        moving = [a for a in "XYZ" if new[a] != old[a]]
+        if steps > 1:
+            print(f">>> RAMP {', '.join(f'{a} {old[a]:+.1f} -> {new[a]:+.1f}' for a in moving)} Oe "
+                  f"@ {rate:g} Oe/s ({steps} adım)")
+        for i in range(1, steps + 1):
+            if i > 1:
+                sleep(RAMP_STEP_S)      # ABORT: Aborted (güvenli kapanışta ikinci ABORT: sıfır doğrudan gider)
+            last = i == steps
+            point = new if last else {a: old[a] + (new[a] - old[a]) * i / steps for a in "XYZ"}
+            prev = self.current_targets()
+            for axis in sorted("XYZ", key=lambda a: abs(point[a]) >= abs(prev[a])):
+                if last or point[axis] != prev[axis]:      # son adımda üç eksen de (eski davranış) gönderilir
+                    self.send_axis(axis, point[axis], log=last)
+            if steps > 1:
+                self.step("Alan", f"rampa {rate:g} Oe/s | " + ", ".join(f"{a} {point[a]:+.0f} → {new[a]:+.0f}"
+                                                                        for a in moving)
+                          + f" Oe | ~{format_duration((steps - i) * RAMP_STEP_S)} kaldı")
 
     def wait_axis_stable(self, axis, target_oe):
         """Alan hedefe oturana kadar bekler. Süre sınırı = zaman aşımı + rampa süresi x 1.5 (9 T -> 0 ~ 40 dk).
@@ -544,8 +587,11 @@ class Experiment:
     def zero_all(self):
         self.step("Güvenli kapanış", "bütün eksenler 0 Oe")
         print(">>> BEST-EFFORT ZERO ALL AXES")
-        for axis in ("X", "Y", "Z"):
-            self.cleanup(f"{axis} zero command", lambda: self.set_axis(axis, 0.0))
+        ramped = []
+        self.cleanup("zero ramp", lambda: (self.set_xyz((0.0, 0.0, 0.0)), ramped.append(True)))
+        if not ramped:       # rampa yarıda kaldı (hata / ikinci ABORT): sıfırı doğrudan gönder, mıknatıs kendi rampasıyla
+            for axis in ("X", "Y", "Z"):
+                self.cleanup(f"{axis} zero command", lambda: self.send_axis(axis, 0.0))
         time.sleep(1.0)
         for axis in ("X", "Y", "Z"):
             self.cleanup(f"{axis} zero verification", lambda: self.wait_axis_stable(axis, 0.0))
@@ -790,6 +836,9 @@ def preflight(cfg, kind):
         raise ValueError(f"Sıcaklık modu SET_AND_WAIT ya da CHECK_ONLY olmalı, '{c.temperature_mode}' değil.")
     if c.rf_power_dbm > c.max_source_power_dbm and kind != "power":
         raise ValueError(f"RF güç {c.rf_power_dbm:g} dBm > Maks. kaynak gücü {c.max_source_power_dbm:g} dBm.")
+    if not 0 < c.field_ramp_oe_s <= FIELD_RAMP_MAX_OE_S:
+        raise ValueError(f"Alan rampa hızı {c.field_ramp_oe_s:g} Oe/s: 0'dan büyük, en fazla "
+                         f"{FIELD_RAMP_MAX_OE_S:g} Oe/s olmalı.")
     if c.selected_traces:          # boş = VNA'daki trace'ler okunur
         if len(set(map(str, c.selected_traces))) != len(c.selected_traces):
             raise ValueError("Aynı trace iki kez seçilmiş.")
@@ -956,7 +1005,7 @@ def estimate_s(cfg, kind):
 
 
 def ramp_s(cfg, kind):
-    """Alan rampası süresi (s): 0'dan başlayıp noktaları sırayla gezip 0'a dönüş, ~RAMP_OE_PER_S ile.
+    """Alan rampası süresi (s): 0'dan başlayıp noktaları sırayla gezip 0'a dönüş, Alan rampa hızıyla.
     Vektörde eksenler aynı anda rampalanır: her adımda en çok değişen eksen belirler. Adaptive noktalar hariç."""
     c = cfg
     if kind == "field":
@@ -964,7 +1013,7 @@ def ramp_s(cfg, kind):
         for axis in c.axis_order:
             path = [0.0, *build_points(c.field_segments_oe.get(axis, [])), 0.0]
             total += sum(abs(b - a) for a, b in zip(path, path[1:]))
-        return total / RAMP_OE_PER_S
+        return total / field_rate(c)
     if kind in ("vector", "theta_phi"):
         if kind == "vector":
             pts = [(b, c.theta_deg, c.phi_deg) for b in build_points(c.b_segments_oe)]
@@ -974,7 +1023,7 @@ def ramp_s(cfg, kind):
         path = [(0.0, 0.0, 0.0), *(spherical_to_cartesian_oe(*p) for p in pts)]
         if c.return_field_to_zero:
             path.append((0.0, 0.0, 0.0))
-        return sum(max(abs(q - p) for p, q in zip(a, b)) for a, b in zip(path, path[1:])) / RAMP_OE_PER_S
+        return sum(max(abs(q - p) for p, q in zip(a, b)) for a, b in zip(path, path[1:])) / field_rate(c)
     return 0.0
 
 

@@ -64,6 +64,7 @@ class Config:
     field_poll_s: float = 1.0
     field_settle_s: float = 2.0
     field_timeout_s: float = 300.0
+    field_ramp_oe_s: float = 40.0         # programın alan rampası (Oe/s); en fazla attodry.FIELD_RAMP_MAX_OE_S
     axis_hard_limit_oe: dict = field(default_factory=lambda: dict(HW_AXIS_MAX_OE))   # varsayılan = donanım sınırı
     total_field_limit_oe: object = HW_VECTOR_MAX_OE     # sadece vektör alanda (birden fazla eksen) uygulanır
     magnet_temp_max_k: object = None
@@ -186,7 +187,7 @@ GROUPS = {
     "Sıcaklık": ["temp_tol_k", "temp_stable_hits", "temp_poll_s", "temp_thermal_lag_s",
                  "temp_timeout_s"],
     "Mıknatıs": ["field_tol_oe", "field_stable_hits", "field_poll_s", "field_settle_s",
-                 "field_timeout_s", "axis_hard_limit_oe", "total_field_limit_oe",
+                 "field_timeout_s", "field_ramp_oe_s", "axis_hard_limit_oe", "total_field_limit_oe",
                  "magnet_temp_max_k", "magnet_temp_max_rise_k"],
     "Alarmlar": ["alarm_sample_max_k", "alarm_magnet_max_k", "alarm_vti_max_k", "alarm_stale_s",
                  "alarm_abort", "alarm_sound", "housekeeping_period_s", "telegram_report_h"],
@@ -207,7 +208,7 @@ LABELS = {
     "rf_power_dbm": "RF güç", "rec_a_att_db": "Alıcı A zayıflatma", "rec_b_att_db": "Alıcı B zayıflatma",
     "averaging_on": "Averaging", "averaging_count": "Averaging sayısı", "selected_traces": "Trace'ler",
     "field_tol_oe": "Alan toleransı", "field_stable_hits": "Kararlılık okuması", "field_poll_s": "Okuma aralığı",
-    "field_settle_s": "Oturma beklemesi", "field_timeout_s": "Zaman aşımı",
+    "field_settle_s": "Oturma beklemesi", "field_timeout_s": "Zaman aşımı", "field_ramp_oe_s": "Alan rampa hızı",
     "axis_hard_limit_oe": "Eksen sınırları (Oe)", "total_field_limit_oe": "Toplam |B| sınırı (Oe)",
     "magnet_temp_max_k": "Mıknatıs maks. sıcaklık (K)", "magnet_temp_max_rise_k": "Mıknatıs maks. artış (K)",
     "axis_order": "Eksen sırası", "field_segments_oe": "Tarama parçaları (Oe)",
@@ -286,6 +287,10 @@ HELP = {
     "field_settle_s": "Alan oturduktan sonra ölçümden önce ek bekleme.",
     "field_timeout_s": "Alan bu sürede hedefe oturmazsa deney hata verip durur. Rampa süresi (~40 Oe/s, x1.5) "
                        "otomatik eklenir: 9 T'den sıfıra dönüş ~40 dk sürebilir.",
+    "field_ramp_oe_s": "Alanın değişme hızı. Program hedefi her 0.5 s'de küçük adımlarla ilerletir (40 Oe/s'de 20 Oe, "
+                       "10 Oe/s'de 5 Oe); mıknatısın kendi tablosuna dokunulmaz. En fazla 40 Oe/s (mıknatısın fabrika "
+                       "hızı ~50). Deney, Manuel, kuyruk ve güvenli kapanış bu hızla gider. Güvenli kapanışta ikinci "
+                       "ABORT rampayı keser, sıfır doğrudan gönderilir.",
     "axis_hard_limit_oe": "Eksen başına mutlak alan sınırı. Varsayılan = donanım sınırları {'X': 10000, 'Y': 10000, "
                           "'Z': 90000}; daha küçüğünü yazabilirsin, ör. {'X': 5000, 'Y': 5000, 'Z': 20000}. "
                           "Donanım sınırları HER ZAMAN uygulanır (X/Y 10000 Oe = 1 T, Z 90000 Oe = 9 T); burası ancak "
@@ -363,6 +368,7 @@ UNITS = {
     "field_tol_oe": ("Oe", 0.001, 1000, 3, 0.1), "field_stable_hits": ("", 1, 100, 0, 1),
     "field_poll_s": ("s", 0.05, 60, 2, 0.5), "field_settle_s": ("s", 0, 3600, 1, 1),
     "field_timeout_s": ("s", 1, 36000, 0, 10),
+    "field_ramp_oe_s": ("Oe/s", 0.1, 40, 1, 1),
     "adaptive_fine_step_oe": ("Oe", 0, _OE, 3, 1),
     "theta_deg": ("°", 0, 180, 3, 5), "phi_deg": ("°", -360, 360, 3, 5),
     "tp_b_oe": ("Oe", 0, _OE, 3, 10),

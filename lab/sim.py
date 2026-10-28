@@ -98,10 +98,11 @@ class FakeAtto(AttoDRY):
         print(f"[SIM] EXEC {func}")
         return {"state": "ok"}
 
-    def set_field_oe(self, axis, target_oe):
+    def set_field_oe(self, axis, target_oe, log=True):
         self._update()
         self.H_target[AXIS_TO_ID[axis]] = float(target_oe)
-        print(f">>> {axis} TARGET = {target_oe:.3f} Oe")
+        if log:
+            print(f">>> {axis} TARGET = {target_oe:.3f} Oe")
 
     def read_field_oe(self, axis, timeout=3.0):
         self._update()

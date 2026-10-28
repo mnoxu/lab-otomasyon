@@ -458,6 +458,40 @@ def test_history(tmp):
     print("OK history + notes")
 
 
+def test_ramp(tmp):
+    """Programın alan rampası: hız x adım süresi kadar ara hedefler, hiçbir adım hızı aşmaz, ABORT ortada durdurur."""
+    cfg, atto, vna = make(tmp, field_ramp_oe_s=20.0)
+    exp = sweeps.Experiment(cfg, atto, vna)
+    sweeps.RAMP_STEP_S = 0.01                        # 20 Oe/s x 0.01 s = 0.2 Oe'lik adımlar
+    sent, send = [], atto.set_field_oe
+    atto.set_field_oe = lambda axis, v, log=True: (sent.append((axis, v)), send(axis, v, log=log))
+    exp.set_xyz((0, 0, 1.0))
+    z = [v for a, v in sent if a == "Z"]
+    assert len(z) == 5 and z[-1] == 1.0, z                       # 1 Oe / 0.2 Oe = 5 adım
+    assert all(0 < b - a <= 0.2 + 1e-9 for a, b in zip([0.0] + z, z)), z
+    assert {a for a, _ in sent[:-3]} == {"Z"}                    # ara adımlarda sadece değişen eksen; sonda üçü
+    sent.clear()
+    exp.set_xyz((0.6, 0, 0.6))                       # iki eksen birlikte; en çok değişen (X 0.6) hızı belirler
+    assert [round(v, 9) for a, v in sent if a == "X"] == [0.2, 0.4, 0.6], sent
+    assert [round(v, 4) for a, v in sent if a == "Z"] == [0.8667, 0.7333, 0.6], sent    # Z 1.0 -> 0.6 aynı 3 adımda
+    raises(sweeps.field_rate, Config(field_ramp_oe_s=0), text="0'dan büyük")
+    assert sweeps.field_rate(Config(field_ramp_oe_s=500)) == 40.0               # 40 Oe/s üst sınır
+    raises(sweeps.preflight, Config(field_ramp_oe_s=50), "field", text="en fazla 40")
+    sent.clear()
+    threading.Timer(0.05, sweeps.STOP.set).start()
+    try:
+        exp.set_xyz((0, 0, 50.0))                    # 50 Oe = 250 adım; ortada durur
+        raise AssertionError("ABORT rampayı durdurmadı")
+    except sweeps.Aborted:
+        pass
+    sweeps.STOP.clear()
+    assert 0 < len(sent) < 250 and 0 < exp.current_targets()["Z"] < 50, (len(sent), exp.current_targets())
+    exp.zero_all()
+    assert exp.current_targets() == {"X": 0.0, "Y": 0.0, "Z": 0.0}
+    atto.set_field_oe = send
+    print("OK field ramp")
+
+
 def main():
     assert sweeps.build_points([(0, 30, 10), (30, -10, -20)]) == [0, 10, 20, 30, 10, -10]
     assert sweeps.build_points([(5, 5, 0)]) == [5]
@@ -467,6 +501,8 @@ def main():
     test_atto_watch()
 
     with tempfile.TemporaryDirectory() as tmp:
+        test_ramp(tmp)
+        sweeps.RAMP_STEP_S = 1e9       # diğer testlerde programın rampası tek adım (hedef doğrudan; eski davranış)
         test_human_errors(tmp)
         test_history(tmp)
         test_magnet_limits(tmp)

@@ -690,6 +690,13 @@ EN = {
     "Pencere": "Window",
     "KUYRUK": "QUEUE",
     "+ Eksen": "+ Axis",
+    "Alan rampa hızı": "Field ramp rate",
+    "Alanın değişme hızı. Program hedefi her 0.5 s'de küçük adımlarla ilerletir (40 Oe/s'de 20 Oe, 10 Oe/s'de 5 Oe); mıknatısın kendi tablosuna dokunulmaz. En fazla 40 Oe/s (mıknatısın fabrika hızı ~50). Deney, Manuel, kuyruk ve güvenli kapanış bu hızla gider. Güvenli kapanışta ikinci ABORT rampayı keser, sıfır doğrudan gönderilir.":
+        "How fast the field changes. The program advances the target in small steps every 0.5 s (20 Oe at 40 Oe/s, "
+        "5 Oe at 10 Oe/s); the magnet's own ramp table is not touched. At most 40 Oe/s (the magnet's factory rate is "
+        "~50). Experiments, Manual, the queue and safe shutdown all use this rate. During safe shutdown a second ABORT "
+        "stops the ramp and zero is sent directly.",
+    "rampa {0} Oe/s | {1} Oe | ~{2} kaldı": "ramp {0} Oe/s | {1} Oe | ~{2} left",
     "Dizini görüntüle": "View sweep plan",
     "Dizin": "Sweep plan",
     "Dizin: {0}": "Sweep plan: {0}",

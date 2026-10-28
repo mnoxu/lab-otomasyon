@@ -150,7 +150,14 @@ adım 100 Oe, ince adım 20 Oe):
   Kalan süre son 10 noktanın gerçek süresinden hesaplanır (başlangıçtaki bekleme şişirmez); yanında **bitiş saati**,
   kuyrukta başka iş varsa **kuyruk bitişi** de yazar.
 - **Alan rampası** sürerken adım şeridinde ilerleme ve kalan süre görünür:
-  `Z +4000 → +0 Oe | rampa ▓▓▓▓▓▓░░░░ %60 | ~2 dk kaldı` (rampa ~40 Oe/s).
+  `rampa 40 Oe/s | Z +2400 → +0 Oe | ~1 dk kaldı`.
+- **Alan rampa hızı** (Ayarlar → Mıknatıs, varsayılan ve en fazla 40 Oe/s): Alanı program kendisi sürer; hedefi her
+  0.5 s'de küçük adımlarla ilerletir (40 Oe/s'de 20 Oe, 10 Oe/s'de 5 Oe). attoDRY'nin rampa tablosuna dokunulmaz;
+  mıknatıs her küçük adımı kendi hızıyla (~50 Oe/s) hemen tamamlar. Birden fazla eksen birlikte, düz bir çizgi
+  üzerinde değişir. Deney, Manuel, kuyruk ve güvenli kapanış bu hızla gider.
+- Rampa sırasında **ABORT** rampayı o anda keser; ardından güvenli kapanış alanı aynı hızla sıfıra indirir.
+  Güvenli kapanış sırasında **ikinci ABORT** bu rampayı da keser ve sıfır doğrudan gönderilir (mıknatıs kendi
+  ~50 Oe/s hızıyla iner). Program rampanın ortasında kapanırsa mıknatıs son ara hedefte kalır.
 - **⏸ PAUSE:** o anki nokta bitince bekler; tekrar bas → devam. Duraklarken alan, sıcaklık ve
   **RF açık** olduğu gibi kalır.
 - **■ ABORT** (ya da **F12**): mevcut bekleme biter bitmez durur → bütün eksenler 0 Oe → RF OFF. Kuyruk varsa o da durur.
@@ -397,7 +404,7 @@ LabVIEW tarafı bu notu okumaz; onlara VNA ekranındaki **KULLANIMDA** satırın
   daha küçük sınır ver.
 - **Mıknatıs sıcaklığı 7.0 K'yi geçerse** deney her durumda durur (quench ~7.9 K). **Mıknatıs maks. sıcaklık**
   ayarı bundan küçük olmalı. Alan rampası sırasında da 10 s'de bir bakılır.
-- **Alan rampası** ~40 Oe/s: bekleme süresi otomatik uzar (9 T'den sıfıra ~40 dk; zaman aşımı = ayar + rampa x 1.5).
+- **Alan rampası** Alan rampa hızıyla (varsayılan 40 Oe/s): bekleme süresi otomatik uzar (9 T'den sıfıra ~40 dk; zaman aşımı = ayar + rampa x 1.5).
 - **ARM** her başlatmadan sonra kendiliğinden kalkar; her deney bilinçli olarak başlatılır.
 - Deney nasıl biterse bitsin (normal / hata / ABORT): **RF kapanır**; mıknatıs 0 Oe'ye iner
   (Field her zaman; Vector ve Theta-Phi'de **Bitince alanı sıfırla** açıksa, varsayılan açık).
@@ -441,7 +448,7 @@ Veri dosyaları, `_config.json`, kuyruk ve Telegram mesajları dilden bağımsı
 - **Sıcaklık modu** açılır liste (SET_AND_WAIT / CHECK_ONLY).
 
 **Ön izleme** (Deney sekmesi, sağda): `312 nokta · en az ≈ 2 sa 40 dk · ~45 MB · dosya adı`.
-Süre **en az** süredir: alan rampası (~40 Oe/s) dahildir, ama sıcaklığın oturması bilinmediği için gerçek süre daha uzun olabilir.
+Süre **en az** süredir: alan rampası (Alan rampa hızıyla) dahildir, ama sıcaklığın oturması bilinmediği için gerçek süre daha uzun olabilir.
 Kuyruk sekmesinde de bekleyen işlerin toplam süresi ve tahmini bitiş saati yazar.
 
 **Numune / Operatör / Not** (formun üstünde): `_config.json`'a ve deney log'una yazılır; numune adı
