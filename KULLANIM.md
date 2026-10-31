@@ -183,7 +183,15 @@ adım 100 Oe, ince adım 20 Oe):
    Bitişte çıkan "Bitti ✅ … .txt" penceresi sadece bilgidir; işler o anda zaten bitmiştir, Tamam'a basmak
    hiçbir şeyi bekletmez. Kuyrukta ⏳ iş kaldıysa pencere bunu da yazar.
 4. **Bir iş hata verir ya da ABORT edilirse kuyruk durur**, sonrakilere geçmez.
-   Sorunu düzeltip **Diğer ▾ → Hatalıları tekrar beklemeye al** → tekrar başlat.
+   Sorunu düzeltip **Diğer ▾ → Hatalıları tekrar beklemeye al** → tekrar başlat (baştan, yeni dosya).
+5. **Kaldığı yerden devam:** yarıda kalan ❌ / ■ ölçümü seç → **Diğer ▾ → Kaldığı yerden devam**. Program
+   veri dosyasında kaç nokta olduğunu sayar ve hemen arkasına "↻ Devam" işi ekler. Bu iş aynı ayarlarla,
+   **aynı dosyanın sonuna** sonraki noktadan devam eder; önceki noktalara mıknatıs ya da VNA komutu gitmez.
+   Kuyruğu başlatınca çalışır. Kullanılamadığı durumlar:
+   - Field'da **Adaptive ince adım** açıksa (ince noktalar ilk çalışmanın sonuçlarına göre seçilmişti).
+   - Dosyanın son noktası yarım yazılmışsa (çökme anında); program dokunmaz, dosyaya elle bakılmalı.
+   - Trace'ler değiştiyse (kolonlar uyuşmaz).
+   VNA koptuysa önce **Cihaz → Bağlantıyı kes → Bağlan** ile bağlantıyı yenile.
 
 Düzenleme: çift tık (ayarlar **Deney** sekmesine gelir) → değiştir → **Kuyruk → Diğer ▾ → Seçiliyi formla güncelle**.
 **▲ / ▼** sırayı değiştirir. Kuyruk çalışırken düzenlenemez.
@@ -268,6 +276,7 @@ deney, seri, durum (✅ bitti / ❌ hata / ■ abort), süre, nokta sayısı, no
 - **Sample sıcaklığı:** hedef K → setpoint yazılır ve kontrol başlar. Oturmasını beklemez.
 - **Vektör mıknatıs:** Bx/By/Bz → **Alanı uygula** (önce sınır kontrolü). **Bütün eksenleri sıfırla** oturana kadar bekler.
 - **RF ON / OFF:** geri okuyarak doğrular.
+- Her kutunun yanındaki **Şu an** sütunu cihazdan okunan değeri gösterir (2 s'de bir); Ana Sayfa'ya gitmeden bakabilirsin.
 
 ## 9. Alarmlar ve kriyostat kayıt defteri
 

@@ -117,7 +117,9 @@ def item_text(item):
     """Kuyruk satırı: deney özeti ya da yardımcı adım."""
     if item["label"] in sweeps.QUEUE_STEPS:
         return sweeps.step_text(item["label"], item.get("param"))
-    return summary(item["label"], item["cfg"])
+    text = summary(item["label"], item["cfg"])
+    resume = getattr(item["cfg"], "resume_file", "")
+    return f"↻ Devam ({os.path.basename(resume)}): {text}" if resume else text
 
 
 def item_estimate(item):
@@ -549,6 +551,86 @@ def install_translation(app):
         setattr(W.QFileDialog, name, staticmethod(translated(getattr(W.QFileDialog, name), only={1})))
     app.translator = Translator(app)
     app.installEventFilter(app.translator)
+
+
+class Popup(QtWidgets.QDialog):
+    """QMessageBox yerine: kenarından büyütülüp küçültülür, uzun metin kaydırılır (QMessageBox sabit boyutlu).
+    kind: question / warning / information / critical. buttons: QMessageBox.Yes | No | Ok | Cancel."""
+    KINDS = {"question": "Question", "warning": "Warning", "information": "Information", "critical": "Critical"}
+
+    def __init__(self, parent, kind, title, text, buttons=None, default=None):
+        super().__init__(parent)
+        W = QtWidgets
+        self.setWindowTitle(title)
+        self.setSizeGripEnabled(True)
+        self.choice = W.QMessageBox.NoButton             # Esc / pencereyi kapatma
+        icon = W.QLabel()
+        icon.setPixmap(self.style().standardIcon(getattr(W.QStyle, "SP_MessageBox" + self.KINDS[kind])).pixmap(40))
+        text = t(text)               # bütün metin bir çeviri kalıbı; bölmeden önce çevir (QTextBrowser sarılı değil)
+        body, _, question = text.rpartition("\n\n")     # soru (son paragraf) kaydırılan metnin dışında: hep görünür
+        if kind != "question" or not body or len(question) > 200:
+            body, question = text, ""
+        view = W.QTextBrowser(frameShape=W.QFrame.NoFrame)     # QLabel + QScrollArea sağdan kesiyordu
+        view.setStyleSheet("QTextBrowser { background: transparent; }")
+        view.setFocusPolicy(Qt.NoFocus)                  # Enter yine butona gitsin (QMessageBox gibi)
+        (view.setHtml if QtGui.Qt.mightBeRichText(body) else view.setPlainText)(body)
+        top = W.QHBoxLayout()
+        top.addWidget(icon, 0, Qt.AlignTop)
+        top.addWidget(view, 1)
+        self.buttons = W.QDialogButtonBox()
+        if buttons is None:
+            buttons = W.QMessageBox.Yes | W.QMessageBox.No if kind == "question" else W.QMessageBox.Ok
+        for name in ("Yes", "No", "Ok", "Cancel"):
+            if buttons & getattr(W.QMessageBox, name):
+                button = self.buttons.addButton(getattr(W.QDialogButtonBox, name))
+                button.clicked.connect(lambda _=False, name=name: self.pick(name))
+                if default == getattr(W.QMessageBox, name):
+                    button.setDefault(True)
+                    button.setFocus()
+        layout = W.QVBoxLayout(self)
+        layout.addLayout(top, 1)
+        if question:
+            ask = W.QLabel()
+            ask.setText(question)
+            ask.setWordWrap(True)
+            ask.setStyleSheet("font-weight: bold;")
+            ask.setContentsMargins(icon.sizeHint().width() + top.spacing(), 0, 0, 0)   # metinle aynı hizada
+            layout.addWidget(ask)
+        layout.addWidget(self.buttons)
+        area = self.screen().availableGeometry()
+        doc = view.document()
+        doc.setTextWidth(-1)                             # satırları kırmadan doğal genişliği ölç
+        width = int(min(max(doc.idealWidth() + 110, 380), 680, area.width() - 40))
+        doc.setTextWidth(width - 110)
+        self.resize(width, int(min(doc.size().height() + (150 if question else 110), area.height() * 0.8)))
+
+    def pick(self, name):
+        self.choice = getattr(QtWidgets.QMessageBox, name)
+        self.accept()
+
+    def ask(self):
+        self.exec()
+        return self.choice
+
+
+class TimeAxis(pg.DateAxisItem):
+    """Saat ekseni; gün değişiminde 'Sat 31' yerine 'Cmt 31' (Python gün/ay adlarını İngilizce yazar)."""
+    TR = dict(zip("Mon Tue Wed Thu Fri Sat Sun Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(),
+                  "Pzt Sal Çar Per Cum Cmt Paz Oca Şub Mar Nis May Haz Tem Ağu Eyl Eki Kas Ara".split()))
+
+    def tickStrings(self, values, scale, spacing):
+        strings = super().tickStrings(values, scale, spacing)
+        if ceviri.LANG == "en":
+            return strings
+        return [re.sub(r"[A-Z][a-z]{2}", lambda m: self.TR.get(m.group(), m.group()), s) for s in strings]
+
+
+def install_popups():
+    """QMessageBox.question/warning/information/critical çağrılarını Popup'a yönlendirir (plots.py dahil)."""
+    for kind in Popup.KINDS:
+        setattr(QtWidgets.QMessageBox, kind, staticmethod(
+            lambda parent, title, text, buttons=None, default=None, kind=kind:
+            Popup(parent, kind, title, text, buttons, default).ask()))
 
 
 class TraceGrid(QtWidgets.QWidget):
@@ -1144,7 +1226,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.progress = QtWidgets.QProgressBar()
         self.progress.setFixedWidth(200)
         self.eta = QtWidgets.QLabel("", objectName="caption")
-        h.addWidget(self.job_label)
+        for label in (self.job_label, self.eta):        # uzun yazı pencereyi genişletmesin (küçük ekran): kırpılır
+            label.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        h.addWidget(self.job_label, 3)          # boş yerin çoğu iş yazısına (yoksa genişliği 0 kalıyordu)
         h.addWidget(self.progress)
         h.addWidget(self.eta, 1)
         mode = QtWidgets.QLabel("SİMÜLASYON" if SIM else "GERÇEK CİHAZ")
@@ -1171,6 +1255,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def set_job(self, text):
         self.job_label.setText(text)
+        self.job_label.setToolTip(text)
         self.steps.set_job(text)
 
     @staticmethod
@@ -1207,7 +1292,10 @@ class MainWindow(QtWidgets.QMainWindow):
         top.addWidget(self.cryo, 2)
         top.addWidget(self.field_view, 2)
 
-        right = QtWidgets.QVBoxLayout()
+        right_w = QtWidgets.QWidget()
+        right = QtWidgets.QVBoxLayout(right_w)
+        right.setContentsMargins(0, 0, 4, 0)
+        right.setSpacing(4)                     # 1536x823'te kaydırma çubuğu çıkmadan sığsın
         cards = QtWidgets.QGridLayout()
         self.v_sample = self.card(cards, 0, 0, "SAMPLE SICAKLIĞI", "K")
         self.v_magnet = self.card(cards, 0, 1, "MIKNATIS SICAKLIĞI", "K")
@@ -1237,15 +1325,22 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_mute = QtWidgets.QPushButton("Alarm sesini sustur")
         self.btn_mute.clicked.connect(lambda: setattr(self, "alarm_muted", True))
         self.btn_mute.hide()
-        right.addWidget(self.alarm_text)
-        right.addWidget(self.btn_mute)
         self.v_command = QtWidgets.QLabel("Komut: -", objectName="caption")
         self.v_error = QtWidgets.QLabel("", objectName="caption", wordWrap=True)
         right.addWidget(self.v_command)
-        right.addWidget(self.v_error)
         right.addStretch(1)
-        top.addLayout(right, 3)
-        v.addLayout(top, 3)
+        # Küçük ekranda sağ sütun kendi içinde kayar; sıcaklık grafiği ve "Şu an" hep görünür kalır.
+        right_scroll = QtWidgets.QScrollArea()
+        right_scroll.setWidgetResizable(True)
+        right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        right_scroll.setWidget(right_w)
+        right_w.ensurePolished()                # stil (büyük yazı tipi) uygulanmış genişlik ölçülsün
+        right_scroll.setMinimumWidth(right_w.minimumSizeHint().width() + 16)
+        top.addWidget(right_scroll, 3)
+        v.addLayout(top, 2)
+        for widget in (self.alarm_text, self.btn_mute, self.v_error):   # alarm / quench kaydırmada kaybolmasın
+            widget.hide()                       # boşken yer kaplamasın; yazı gelince görünür
+            v.addWidget(widget)
 
         box = QtWidgets.QGroupBox("Şu an")
         b = QtWidgets.QVBoxLayout(box)
@@ -1260,14 +1355,16 @@ class MainWindow(QtWidgets.QMainWindow):
                                      "5 dakikada bir yenilenir."))
         self.hist_range.currentIndexChanged.connect(lambda _: self.draw_history(reload=True))
         v.addWidget(self.hist_range, 0, Qt.AlignRight)
-        self.p_hist = pg.PlotWidget(axisItems={"bottom": pg.DateAxisItem()}, title="Sıcaklık geçmişi")
+        self.p_hist = pg.PlotWidget(axisItems={"bottom": TimeAxis()}, title="Sıcaklık geçmişi")
         self.p_hist.setLabel("left", "T (K)")
         self.p_hist.showGrid(x=True, y=True, alpha=0.2)
         self.p_hist.addLegend(offset=(10, 10))
         self.c_sample = self.p_hist.plot(name="Sample", pen=pg.mkPen(col("#4fe3c1"), width=2), connect="finite")
         self.c_vti = self.p_hist.plot(name="VTI", pen=pg.mkPen(col("#f2c12e"), width=1), connect="finite")
         self.c_magnet = self.p_hist.plot(name="Magnet", pen=pg.mkPen(col("#ff6b6b"), width=1), connect="finite")
-        v.addWidget(self.p_hist, 2)
+        self.p_hist.setMinimumHeight(150)       # 1280x720'de de sığar: üst kısım en az 280 (kriyostat çizimi)
+        v.addWidget(self.p_hist, 1)
+        self.draw_history()                     # boşken de saat ekseni görünsün
         return page
 
     def build_experiment(self):
@@ -1483,6 +1580,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if group in sweeps.KINDS:
                 continue
             page = QtWidgets.QWidget()
+            page.setMaximumWidth(800)           # kutular ekran boyu uzamasın: değer, birim ve oklar yan yana
             form = QtWidgets.QFormLayout(page)
             for name in names:
                 self.add_field(form, name)
@@ -1519,10 +1617,10 @@ class MainWindow(QtWidgets.QMainWindow):
         page = QtWidgets.QWidget()
         outer = QtWidgets.QHBoxLayout(page)
         w = QtWidgets.QWidget()
-        w.setMaximumWidth(560)
         v = QtWidgets.QVBoxLayout(w)
+        test_box = QtWidgets.QGroupBox("Cihaz testi")         # sağ sütun; kontroller solda
 
-        box = QtWidgets.QGroupBox("Cihaz testi")
+        box = test_box
         b = QtWidgets.QVBoxLayout(box)
         btn_check = QtWidgets.QPushButton("Cihaz testini çalıştır")
         btn_check.setToolTip("<p>Hiçbir ayarı değiştirmeden kontrol eder: attoDRY durumu, hata kodu, quench, "
@@ -1534,9 +1632,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.check_list.setMinimumHeight(240)
         b.addWidget(btn_check)
         b.addWidget(self.check_summary)
-        b.addWidget(self.check_list)
-        v.addWidget(box)
+        b.addWidget(self.check_list, 1)
 
+        now = lambda: QtWidgets.QLabel("-", objectName="small")     # poll() doldurur: yazarken gerçek değer görünsün
         box = QtWidgets.QGroupBox("Sample sıcaklığı")
         g = QtWidgets.QGridLayout(box)
         self.m_temp = QtWidgets.QLineEdit("1.65")
@@ -1544,18 +1642,26 @@ class MainWindow(QtWidgets.QMainWindow):
         btn_temp.setToolTip("<p>Sample setpoint'ini yazar, doğrular ve ısıtıcı kontrolünü başlatır. "
                             "Stabil olmasını BEKLEMEZ; Ana Sayfa'dan izle.</p>")
         btn_temp.clicked.connect(self.manual_temperature)
-        g.addWidget(QtWidgets.QLabel("Hedef (K)"), 0, 0)
-        g.addWidget(self.m_temp, 0, 1)
-        g.addWidget(btn_temp, 1, 0, 1, 2)
+        self.m_now_temp, self.m_now_setpoint = now(), now()
+        g.addWidget(QtWidgets.QLabel("Şu an", objectName="caption"), 0, 2)
+        g.addWidget(QtWidgets.QLabel("Hedef (K)"), 1, 0)
+        g.addWidget(self.m_temp, 1, 1)
+        g.addWidget(self.m_now_temp, 1, 2)
+        g.addWidget(QtWidgets.QLabel("Setpoint", objectName="caption"), 2, 0)
+        g.addWidget(self.m_now_setpoint, 2, 2)
+        g.addWidget(btn_temp, 3, 0, 1, 3)
         v.addWidget(box)
 
         box = QtWidgets.QGroupBox("Vektör mıknatıs")
         g = QtWidgets.QGridLayout(box)
-        self.m_field = {}
-        for row, axis in enumerate("XYZ"):
+        g.addWidget(QtWidgets.QLabel("Şu an", objectName="caption"), 0, 2)
+        self.m_field, self.m_now_field = {}, {}
+        for row, axis in enumerate("XYZ", start=1):
             self.m_field[axis] = QtWidgets.QLineEdit("0")
+            self.m_now_field[axis] = now()
             g.addWidget(QtWidgets.QLabel(f"B{axis.lower()} (Oe)"), row, 0)
             g.addWidget(self.m_field[axis], row, 1)
+            g.addWidget(self.m_now_field[axis], row, 2)
         btn_field = QtWidgets.QPushButton("Alanı uygula")
         btn_zero = QtWidgets.QPushButton("Bütün eksenleri sıfırla")
         btn_field.setToolTip("<p>Üç eksene hedefi gönderir (önce onay sorar). Önce hepsi Ayarlar → Mıknatıs'taki "
@@ -1565,12 +1671,16 @@ class MainWindow(QtWidgets.QMainWindow):
                             "sıfırlamanın aynısı). Oturmayan eksen olursa log'a WARNING yazılır.</p>")
         btn_field.clicked.connect(self.manual_field)
         btn_zero.clicked.connect(self.manual_zero)
-        g.addWidget(btn_field, 3, 0, 1, 2)
-        g.addWidget(btn_zero, 4, 0, 1, 2)
+        g.addWidget(btn_field, 4, 0, 1, 3)
+        g.addWidget(btn_zero, 5, 0, 1, 3)
         v.addWidget(box)
 
         box = QtWidgets.QGroupBox("VNA RF çıkışı")
         hb = QtWidgets.QHBoxLayout(box)
+        hb.addWidget(QtWidgets.QLabel("Şu an", objectName="caption"))
+        self.m_now_rf = now()
+        hb.addWidget(self.m_now_rf)
+        hb.addSpacing(12)
         btn_rf_on, btn_rf_off = QtWidgets.QPushButton("RF ON"), QtWidgets.QPushButton("RF OFF")
         btn_rf_on.setToolTip("<p>VNA RF çıkışını açar ve geri okuyarak doğrular.</p>")
         btn_rf_off.setToolTip("<p>VNA RF çıkışını kapatır ve geri okuyarak doğrular.</p>")
@@ -1585,8 +1695,8 @@ class MainWindow(QtWidgets.QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setWidget(w)
         scroll.setMaximumWidth(600)
-        outer.addWidget(scroll)
-        outer.addStretch(1)
+        outer.addWidget(scroll, 1)
+        outer.addWidget(test_box, 1)
         return page
 
     def build_queue(self):
@@ -1634,7 +1744,8 @@ class MainWindow(QtWidgets.QMainWindow):
         for text, slot, help_text in (
                 ("▲", lambda: self.queue_move(-1), "Seçili işi bir öne alır."),
                 ("▼", lambda: self.queue_move(1), "Seçili işi bir arkaya alır."),
-                ("Sil", self.queue_remove, "Seçili işi kuyruktan çıkarır.")):
+                ("Sil", self.queue_remove, "Seçili işi kuyruktan çıkarır."),
+                ("Bitenleri temizle", self.queue_clear_done, "✅ bitmiş işleri listeden kaldırır.")):
             button = QtWidgets.QPushButton(text)
             button.setToolTip(f"<p>{help_text}</p>")
             button.clicked.connect(slot)
@@ -1647,7 +1758,9 @@ class MainWindow(QtWidgets.QMainWindow):
              "Seçili işin ayarlarını Deney sekmesine geri getirir (bakmak ya da kopyalamak için)."),
             ("Seçiliyi formla güncelle", self.queue_update,
              "Bekleyen seçili işin ayarlarını Deney sekmesindekilerle değiştirir."),
-            ("Bitenleri temizle", self.queue_clear_done, "✅ bitmiş işleri listeden kaldırır."),
+            ("Kaldığı yerden devam", self.queue_resume,
+             "Seçili ❌ / ■ ölçümün kalan noktaları için bir iş ekler: aynı ayarlar, aynı veri dosyasının sonuna "
+             "yazar. Dosyada kaç nokta olduğuna bakar, sonrakinden başlar (önceki noktalara cihaz komutu gitmez)."),
             ("Hatalıları tekrar beklemeye al", self.queue_reset_failed,
              "❌ hata / ■ abort olmuş işleri tekrar ⏳ bekliyor yapar (yeni dosya adıyla tekrar çalışırlar)."),
             ("Kuyruğu plan olarak kaydet…", self.plan_save,
@@ -2000,8 +2113,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tg("⚠️ " + text)
         if device in self.notices:
             self.notices[device].close()
-        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, f"{device}: dışarıdan değişiklik", text,
-                                    QtWidgets.QMessageBox.Ok, self)
+        box = Popup(self, "warning", f"{device}: dışarıdan değişiklik", text)
         box.setModal(False)                                # programı bekletmez
         box.show()
         self.notices[device] = box
@@ -2045,9 +2157,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.version_show or (level == "old" and not self.version_told):
             self.version_told = self.version_told or level == "old"
             self.version_show = False
-            box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Information if level == "ok" else
-                                        QtWidgets.QMessageBox.Warning, "Sürüm", f"{text}\n\n{detail}",
-                                        QtWidgets.QMessageBox.Ok, self)
+            box = Popup(self, "information" if level == "ok" else "warning", "Sürüm", f"{text}\n\n{detail}")
             box.setModal(False)            # programı (ve çalışan deneyi) bekletmez
             box.show()
             self.notices["sürüm"] = box
@@ -2083,7 +2193,7 @@ class MainWindow(QtWidgets.QMainWindow):
         reasons = busy_reasons(snap, self.vna_owner())
         info = (f"Merkez {snap['center_hz'] / 1e9:.6g} GHz · span {snap['span_hz'] / 1e9:.6g} GHz · "
                 f"{snap['points']} nokta · {snap['power_dbm']:g} dBm\n"
-                f"RF {'AÇIK' if snap['rf'] else 'kapalı'} · sürekli tarama {'AÇIK' if snap['cont'] else 'kapalı'}\n"
+                f"RF {'AÇIK' if snap['rf'] else 'kapalı'} · sürekli tarama {'AÇIK' if snap['cont'] else 'kapalı'} · "
                 f"Trace'ler: {', '.join(snap['catalog']) or 'yok'}")
         if snap.get("note"):
             info += f"\nEkran notu: {snap['note']}"
@@ -2225,8 +2335,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.led_rf.set("bad" if rf is None and self.vna is not None else "warn" if rf else "off")
         self.v_rf.setText("?" if rf is None and self.vna is not None else "AÇIK" if rf else "KAPALI")
         self.v_rf.setStyleSheet(css("color:#f2c12e;" if rf else "color:#8a96a3;"))
+        self.m_now_rf.setText(self.v_rf.text())
+        self.m_now_rf.setStyleSheet(self.v_rf.styleSheet())     # Ana Sayfa'daki renkler: açık sarı, kapalı gri
         self.update_vna_panel()
         if atto is None or not atto.connected:
+            for label in (self.m_now_temp, self.m_now_setpoint, *self.m_now_field.values()):
+                label.setText("-")
             self.cryo.update_state(rf=rf)
             self.field_view.set_field({})
             self.set_alarms({"attoDRY bağlantısı koptu"} if atto is not None else set())
@@ -2257,6 +2371,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.v_bmag.setText(f"{float(np.sqrt(sum(b * b for b in known))):.1f}" if known else "-")
         for label, axis in ((self.v_bx, "X"), (self.v_by, "Y"), (self.v_bz, "Z")):
             label.setText(fmt(fields_oe.get(axis), 2))
+            self.m_now_field[axis].setText(f"{fmt(fields_oe.get(axis), 2)} Oe")
+        self.m_now_temp.setText(f"{fmt(sample)} K")
+        self.m_now_setpoint.setText(f"{fmt(num('SampleTemperatureSetting'), 3)} K")
         self.v_command.setText(f"Komut: {s.get('CurrentCommandName')} [{s.get('CurrentCommandStatus')}]")
         error = s.get("LastErrorNumber")
         self.v_error.setText(f"<span style='color:#ff3b3b'>Hata #{error}: {s.get('LastErrorRecommendation')}</span>"
@@ -2264,6 +2381,7 @@ class MainWindow(QtWidgets.QMainWindow):
         quench = str(s.get("IsInQuenchState")).strip().lower() in {"true", "1", "yes"}
         if quench:
             self.v_error.setText("<span style='color:#ff3b3b; font-size:14pt'>QUENCH!</span>")
+        self.v_error.setVisible(bool(error or quench))
         self.cryo.update_state(sample=sample, setpoint=num("SampleTemperatureSetting"), vti=vti, magnet=magnet,
                                heater=bool(s.get("SampleHeaterPower") or s.get("SampleHeaterDutyCycle")),
                                fields=fields_oe, rf=rf, quench=quench)
@@ -2311,6 +2429,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.c_sample.setData(h[:, 0], h[:, 1])
         self.c_vti.setData(h[:, 0], h[:, 2])
         self.c_magnet.setData(h[:, 0], h[:, 3])
+        self.p_hist.setXRange(now - span, now, padding=0)     # eksen hep seçili aralık: saat:dakika okunur
 
     # ------------------------------------------------------------------ araçlar
 
@@ -2323,6 +2442,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.alarms = alarms
         self.led_alarm.set("bad" if alarms else "off")
         self.alarm_text.setText("\n".join(sorted(alarms)))
+        self.alarm_text.setVisible(bool(alarms))
         self.btn_mute.setVisible(bool(alarms))
         if new:
             self.alarm_muted = False            # yeni alarm susturmayı kaldırır
@@ -2460,15 +2580,17 @@ class MainWindow(QtWidgets.QMainWindow):
                         done += 1
                         continue
                     kind = sweeps.KINDS[item["label"]]
-                    path = sweeps.data_path(cfg, kind)   # otomatik ad iş başlarken verilir
+                    # otomatik ad iş başlarken verilir; devam işi yarıda kalan dosyanın sonuna ekler
+                    path = cfg.resume_file or sweeps.data_path(cfg, kind)
                     config_path = os.path.splitext(path)[0] + "_config.json"
-                    for existing in (path, config_path):   # eski ölçümün dosyalarına asla dokunma
+                    for existing in (() if cfg.resume_file else (path, config_path)):   # eski ölçüme dokunma
                         if os.path.exists(existing):
                             raise FileExistsError(f"Dosya zaten var, üzerine yazılmadı: {existing}")
                     cfg.data_file = path
                     os.makedirs(cfg.output_dir, exist_ok=True)
                     self.bus.item_started.emit(item, path)
-                    cfg.save(config_path)
+                    if not cfg.resume_file:
+                        cfg.save(config_path)
                     print(f"Numune: {cfg.sample_name or '-'} | Operatör: {cfg.operator or '-'} | Not: {cfg.note or '-'}")
                     sweeps.run(kind, cfg, self.atto, self.vna, on_point=self.bus.point.emit,
                                on_step=self.bus.step.emit)
@@ -2523,6 +2645,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if item["path"]:
                 text += f"\n    → {item['path']}"
             self.queue_list.addItem(text)
+            if item["status"] == "bitti":       # bitenler soluk: göz bekleyenlere gitsin
+                self.queue_list.item(n - 1).setForeground(QtGui.QColor(col("#8a96a3")))
         self.queue_list.setCurrentRow(min(row, len(self.queue) - 1))
         pending = [i for i in self.queue if i["status"] == "bekliyor"]
         try:
@@ -2652,7 +2776,7 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as error:
             QtWidgets.QMessageBox.warning(self, "Güncellenemedi", str(error))
             return
-        for name in ("series", "series_index", "series_params"):     # formda yok: seri bilgisi korunur
+        for name in ("series", "series_index", "series_params", "resume_file"):   # formda yok: korunur
             setattr(new["cfg"], name, getattr(item["cfg"], name))
         item["label"], item["cfg"] = new["label"], new["cfg"]
         self.refresh_queue()
@@ -2698,6 +2822,34 @@ class MainWindow(QtWidgets.QMainWindow):
     def queue_clear_done(self):
         self.queue = [i for i in self.queue if i["status"] != "bitti"]
         self.refresh_queue()
+
+    def queue_resume(self):
+        """Yarıda kalan ölçüm için devam işi: seçilinin hemen arkasına, ⏳ bekliyor olarak eklenir."""
+        item = self.selected()
+        title = "Kaldığı yerden devam"
+        if (item is None or item["label"] not in sweeps.KINDS or item["status"] not in ("hata", "abort")
+                or not item["path"] or not os.path.exists(item["path"])):
+            QtWidgets.QMessageBox.information(self, title, "Yarıda kalmış (❌ ya da ■) ve veri dosyası duran bir "
+                                                           "ölçüm seç.")
+            return
+        cfg = Config.from_dict(vars(item["cfg"]))
+        cfg.resume_file = item["path"]
+        QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)     # büyük dosyada saymak birkaç saniye sürer
+        try:
+            done = sweeps.check_resume(cfg, sweeps.KINDS[item["label"]])
+        except Exception as error:
+            QtWidgets.QMessageBox.warning(self, title, str(error))
+            return
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        row = self.queue_list.currentRow() + 1
+        self.queue.insert(row, {"label": item["label"], "param": None, "status": "bekliyor", "path": "", "cfg": cfg})
+        self.refresh_queue()
+        self.queue_list.setCurrentRow(row)
+        total = sweeps.count_points(cfg, sweeps.KINDS[item["label"]])
+        QtWidgets.QMessageBox.information(
+            self, title, f"Dosyada {done}/{total} nokta var. {done + 1}. noktadan devam edecek iş kuyruğa eklendi; "
+                         f"aynı dosyanın sonuna yazacak:\n{item['path']}\n\nKuyruğu başlatınca çalışır.")
 
     def queue_reset_failed(self):
         for item in self.queue:
@@ -3141,16 +3293,15 @@ class MainWindow(QtWidgets.QMainWindow):
                 f"{other} modunda bir deney yarıda kalmış.\n\nProgramı o modda açınca güvenli kapanış "
                 f"önerilecek.\n\n{detail}")
             return
-        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, "Önceki oturum yarıda kaldı",
-                                    "Program bir önceki sefer deney sürerken kapanmış (çökme, elektrik kesintisi, "
-                                    "zorla kapatma).\n\nMıknatıs hâlâ alan veriyor ve VNA RF çıkışı açık "
-                                    f"olabilir.\n\n{detail}", parent=self)
+        box = Popup(self, "warning", "Önceki oturum yarıda kaldı",
+                    "Program bir önceki sefer deney sürerken kapanmış (çökme, elektrik kesintisi, "
+                    "zorla kapatma).\n\nMıknatıs hâlâ alan veriyor ve VNA RF çıkışı açık "
+                    f"olabilir.\n\n{detail}", QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No)
         self.tg(f"⚠️ Program yeniden açıldı: önceki deney yarıda kalmıştı (çökme / elektrik?). "
                 f"Mıknatıs ve RF açık olabilir; bilgisayardan güvenli kapanış onayı bekleniyor.\n{detail}")
-        recover = box.addButton("Bağlan + güvenli kapanış yap", QtWidgets.QMessageBox.AcceptRole)
-        box.addButton("Hayır, kendim kontrol edeceğim", QtWidgets.QMessageBox.RejectRole)
-        box.exec()
-        if box.clickedButton() is recover:
+        box.buttons.button(QtWidgets.QDialogButtonBox.Yes).setText("Bağlan + güvenli kapanış yap")
+        box.buttons.button(QtWidgets.QDialogButtonBox.No).setText("Hayır, kendim kontrol edeceğim")
+        if box.ask() == QtWidgets.QMessageBox.Yes:
             print(">>> Önceki oturum yarıda kalmış: bağlanılıyor, sonra RF OFF + alan 0.")
             self.recover_after_connect = True
             if self.atto is not None and self.vna is not None:
@@ -3417,7 +3568,8 @@ def main():
         pass
     startup(f"python {sys.version.split()[0]} | {sys.executable} | Qt {QtCore.qVersion()}")
     app = QtWidgets.QApplication(sys.argv)
-    theme = QtCore.QSettings(os.path.join(HERE, "pencere.ini"), QtCore.QSettings.IniFormat).value("tema", "Sistem")
+    install_popups()
+    theme =QtCore.QSettings(os.path.join(HERE, "pencere.ini"), QtCore.QSettings.IniFormat).value("tema", "Sistem")
     if theme == "Sistem":
         theme = "Açık" if app.styleHints().colorScheme() == Qt.ColorScheme.Light else "Koyu"
     tema.use(theme)
@@ -3425,6 +3577,10 @@ def main():
                                 .value("dil", "English"), "en"))
     if ceviri.LANG == "en":
         install_translation(app)
+    else:          # Qt'nin kendi yazıları (Yes/No/Cancel → Evet/Hayır/İptal); dosya yoksa İngilizce kalır
+        app.qt_tr = QtCore.QTranslator()
+        if app.qt_tr.load("qtbase_tr", QtCore.QLibraryInfo.path(QtCore.QLibraryInfo.LibraryPath.TranslationsPath)):
+            app.installTranslator(app.qt_tr)
     if tema.current == "Açık":
         pg.setConfigOptions(background="w", foreground="#333333")     # grafikler pencere açılmadan ayarlanmalı
     arrows = tema.arrows()

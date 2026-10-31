@@ -120,6 +120,7 @@ class Config:
     # --- Çıktı ---
     output_dir: str = os.path.join(os.path.expanduser("~"), "Documents", "olcumler")
     data_file: str = ""   # boş = otomatik: <deney>_YYYYmmdd_HHMMSS.txt
+    resume_file: str = ""  # formda yok; dolu = "Kaldığı yerden devam": bu dosyanın sonuna kalan noktalar eklenir
 
     # --- Seri (formda yok; "Seri üret" doldurur, dosya adına ve _config.json'a girer) ---
     series: str = ""                                          # boş = seri değil

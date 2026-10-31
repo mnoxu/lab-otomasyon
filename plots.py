@@ -46,7 +46,9 @@ class SweepPlots(QtWidgets.QWidget):
         self.res_cache = {}
 
         v = QtWidgets.QVBoxLayout(self)
-        v.setContentsMargins(0, 0, 0, 0)
+        v.setContentsMargins(*((9, 6, 9, 0) if live else (0, 0, 0, 0)))     # Veri sekmesinde kenarı Viewer verir
+        self.empty_text = ("Henüz veri yok: ölçüm başlayınca grafikler burada çizilir." if live else
+                           "Dosya yok: 'TXT aç…' ya da 'Son dosyalar' ile bir ölçüm aç.")
         top = QtWidgets.QHBoxLayout()
         top.addWidget(QtWidgets.QLabel("Trace:"))
         self.trace_combo = QtWidgets.QComboBox()
@@ -73,6 +75,7 @@ class SweepPlots(QtWidgets.QWidget):
             top.addWidget(clear)
         v.addLayout(top)
         self.readout = QtWidgets.QLabel("", objectName="caption")
+        self.readout.setText(self.empty_text)
         v.addWidget(self.readout)
 
         self.p_trace = pg.PlotWidget(title="Trace")
@@ -85,6 +88,7 @@ class SweepPlots(QtWidgets.QWidget):
 
         self.p_map = pg.PlotWidget(title="Harita")
         self.p_map.setLabel("left", "f (GHz)")
+        self.p_map.getAxis("left").enableAutoSIPrefix(False)     # boşken "(x0.001)" yazmasın; birim zaten GHz
         self.img = pg.ImageItem()
         self.p_map.addItem(self.img)
         self.cbar = pg.ColorBarItem(colorMap=pg.colormap.get("viridis"), interactive=False)
@@ -124,7 +128,7 @@ class SweepPlots(QtWidgets.QWidget):
         self.img.clear()
         self.map_res.setData([], [])
         self.c_res.setData([], [])
-        self.readout.setText("")
+        self.readout.setText(self.empty_text)
 
     def set_points(self, points):
         self.clear()

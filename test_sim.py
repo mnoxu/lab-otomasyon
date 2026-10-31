@@ -292,6 +292,44 @@ def test_adaptive(tmp):
     print("OK adaptive field")
 
 
+def test_resume(tmp):
+    """Kaldığı yerden devam: yarım dosyanın sonuna sadece kalan noktalar eklenir; sonuç tam ölçümle aynı düzende."""
+    folder = os.path.join(tmp, "devam")
+    kw = dict(temperature_mode="CHECK_ONLY", axis_order=["Z", "X"],
+              field_segments_oe={"X": [(0, 20, 10)], "Y": [], "Z": [(0, 20, 10)]})
+    cfg, atto, vna = make(folder, data_file="tam.txt", **kw)
+    full = rows(sweeps.run("field", cfg, atto, vna))
+    n = cfg.points
+    half = os.path.join(folder, "yarim.txt")
+    with open(half, "w", encoding="utf-8", newline="") as f:          # 4/6 nokta yazılmışken koptu
+        f.write("\n".join(full[:1 + 4 * n]) + "\n")
+    assert sweeps.done_points(half) == 4
+    cfg, atto, vna = make(folder, resume_file=half, **kw)
+    seen = []
+    sweeps.run("field", cfg, atto, vna, on_point=seen.append)
+    assert [(p["index"], p["x"]) for p in seen] == [(5, 10), (6, 20)], [(p["index"], p["x"]) for p in seen]
+    out = rows(half)
+    assert len(out) == len(full) and out[:1 + 4 * n] == full[:1 + 4 * n]
+    bx = [round(float(out[1 + k * n].split()[3])) for k in range(6)]
+    bz = [round(float(out[1 + k * n].split()[5])) for k in range(6)]
+    assert bz == [0, 10, 20, 0, 0, 0] and bx == [0, 0, 0, 0, 10, 20], (bz, bx)
+    assert all(abs(h) < 1.5 for h in atto.H.values()) and not vna.rf_state()
+    assert sweeps.done_points(half) == 6
+    raises(sweeps.check_resume, cfg, "field", text="devam edilecek nokta yok")
+    with open(half, "a", encoding="utf-8") as f:                       # yarım yazılmış son nokta
+        f.write(full[1] + "\n")
+    raises(sweeps.done_points, half, text="yarım")
+    raises(sweeps.check_resume, Config(**{**kw, "resume_file": half, "adaptive_fine_step_oe": 5}), "field",
+           text="Adaptive")
+    cfg, atto, vna = make(folder, resume_file=os.path.join(folder, "yok.txt"), **kw)
+    try:
+        sweeps.run("field", cfg, atto, vna)
+        raise AssertionError("olmayan dosyaya devam edildi")
+    except (FileNotFoundError, OSError):
+        pass
+    print("OK resume")
+
+
 def test_vna_sharing(tmp):
     """LabVIEW vb. ile paylaşım: salt okunur durum, ekran notu, 'kullanımda' gerekçeleri, deney ortasında el koyma."""
     from lab.vna import busy_reasons, note_text, snapshot_changes
@@ -509,6 +547,7 @@ def main():
         test_steps_and_checks(tmp)
         test_series(tmp)
         test_adaptive(tmp)
+        test_resume(tmp)
         test_vna_sharing(tmp)
         test_version_check(tmp)
         cases = {

@@ -138,18 +138,29 @@ def trace_columns(traces):
 class Table:
     """Notebook'lardaki hizalı TXT formatı. fixed: [(kolon, genişlik, format)], son kolon Freq_GHz."""
 
-    def __init__(self, path, fixed, traces, align="<"):
-        if os.path.exists(path):
+    def __init__(self, path, fixed, traces, align="<", append=False):
+        """append=True: kaldığı yerden devam; dosya var olmalı, kolonları aynı olmalı, sonuna eklenir."""
+        if os.path.exists(path) and not append:
             raise FileExistsError(f"Data file already exists: {path}")
-        self.path, self.fixed, self.align = path, fixed, align
+        if append and not os.path.exists(path):
+            raise FileNotFoundError(f"Devam edilecek veri dosyası yok: {path}")
+        self.path, self.fixed, self.align, self.append_mode = path, fixed, align, append
         self.trace_cols = trace_columns(traces)
 
     def create(self):
         parts = [f"{name:{self.align}{w}}" for name, w, _ in self.fixed]
         parts += [f"{label:{self.align}{w}}" for _, _, label, w in self.trace_cols]
+        header = " ".join(parts).rstrip() + "\n"
+        if self.append_mode:
+            with open(self.path, encoding="utf-8", newline="") as f:
+                if f.readline() != header:
+                    raise RuntimeError(f"{self.path}: kolonlar bu ayarlarla uyuşmuyor (trace'ler farklı?). "
+                                       "Devam edilmedi, dosyaya dokunulmadı.")
+            print("Data file continued:", self.path)
+            return
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         with open(self.path, "x", encoding="utf-8", newline="") as f:
-            f.write(" ".join(parts).rstrip() + "\n")
+            f.write(header)
         print("Data file created:", self.path)
 
     def append(self, fixed_values, frequency_hz, data):
@@ -168,6 +179,28 @@ class Table:
             f.flush()
             os.fsync(f.fileno())
         print(f">>> SAVED NOW ✅ | {n} rows")
+
+
+def done_points(path):
+    """Kaldığı yerden devam: dosyada tam yazılmış nokta sayısı. Her nokta, frekans sayısı kadar satır; ilk
+    frekans tekrar edince yeni nokta başlar. Son nokta yarım yazılmışsa (çökme) hata: dosya elle bakılmalı."""
+    with open(path, "rb") as f:
+        col = f.readline().split().index(b"Freq_GHz")
+        first, per, rows, last = None, 0, 0, b"\n"
+        for line in f:
+            rows += 1
+            if first is None:
+                first = line.split()[col]
+            elif not per and line.split()[col] == first:
+                per = rows - 1
+            last = line
+    if not rows:
+        return 0
+    per = per or rows
+    if not last.endswith(b"\n") or rows % per:
+        raise RuntimeError(f"{path}: son nokta yarım yazılmış ({rows} satır, nokta başına {per}). "
+                           "Devam edilmedi; dosyaya elle bak.")
+    return rows // per
 
 
 # ------------------------------------------------------------------
@@ -300,6 +333,8 @@ class Experiment:
         self.on_step = on_step or (lambda name, detail: None)
         self.closing = False           # cleanup() içindeyken bütün adımlar "Güvenli kapanış" görünür
         self.field_targets = None      # mıknatısa gönderilen son hedefler (vektör kuralı için), ilk kullanımda okunur
+        self.skip = 0                  # kaldığı yerden devam: ilk bu kadar nokta dosyada var, ölçülmez (komut da gitmez)
+        self.append = bool(getattr(cfg, "resume_file", ""))
 
     def step(self, name, detail=""):
         if self.closing and name != "Güvenli kapanış":
@@ -614,7 +649,7 @@ class Experiment:
         total = sum(len(g) for g in grids.values())
         table = Table(path, [("SampleTemp_K", 14, ".6f"), ("VTI_Temp_K", 14, ".6f"), ("MagnetTemp_K", 14, ".6f"),
                              ("Bx_Oe", 12, ".6f"), ("By_Oe", 12, ".6f"), ("Bz_Oe", 12, ".6f"),
-                             ("Freq_GHz", 14, ".9f")], c.traces)
+                             ("Freq_GHz", 14, ".9f")], c.traces, append=self.append)
         self.prepare_temperature()
         self.setup_vna()
         status = self.checked_status()
@@ -629,6 +664,10 @@ class Experiment:
                 if not points:
                     print(f"{axis}: no field points, skipping.")
                     continue
+                if index + len(points) <= self.skip:            # devam: bu eksen önceki çalışmada bitmiş
+                    index += len(points)
+                    print(f"{axis}: {len(points)} nokta dosyada var, atlandı (kaldığı yerden devam).")
+                    continue
                 print(f"\n{'#' * 78}\nSTARTING {axis} AXIS EXPERIMENT\n{'#' * 78}")
                 self.atto.start_field_control(axis)
                 for other in ("X", "Y", "Z"):
@@ -639,6 +678,8 @@ class Experiment:
                 def point(target):
                     nonlocal index
                     index += 1
+                    if index <= self.skip:                      # devam: dosyada var
+                        return None
                     self.checkpoint(index, total)
                     print(f"\n{'=' * 78}\nPOINT {index}/{total} | {axis} TARGET = {target:.3f} Oe\n{'=' * 78}")
                     self.snapshot(c.target_temp_k, baseline)
@@ -720,7 +761,7 @@ class Experiment:
                              ("Bx_Target_Oe", 16, e9), ("By_Target_Oe", 16, e9), ("Bz_Target_Oe", 16, e9),
                              ("Bmag_Actual_Oe", 18, e9), ("Theta_Actual_deg", 18, e9), ("Phi_Actual_deg", 18, e9),
                              ("Bx_Oe", 14, e9), ("By_Oe", 14, e9), ("Bz_Oe", 14, e9), ("Freq_GHz", 14, e9)],
-                      c.traces, align=">")
+                      c.traces, align=">", append=self.append)
         self.prepare_temperature()
         self.setup_vna()
         status = self.checked_status()
@@ -731,6 +772,8 @@ class Experiment:
             for axis in ("X", "Y", "Z"):
                 self.atto.start_field_control(axis)
             for index, ((b, theta, phi, x), xyz) in enumerate(zip(points, targets), start=1):
+                if index <= self.skip:                          # devam: dosyada var
+                    continue
                 self.checkpoint(index, len(points))
                 print(f"\n{'=' * 78}\nVECTOR POINT {index}/{len(points)} | |B| = {b:.3f} Oe | "
                       f"theta = {theta:.3f} | phi = {phi:.3f}\n{'=' * 78}")
@@ -762,14 +805,16 @@ class Experiment:
         table = Table(path, [("RequestedPower_dBm", 20, ".6f"), ("ActualPower_dBm", 18, ".6f"),
                              ("SampleTempBefore_K", 20, ".6f"), ("SampleTempAfter_K", 19, ".6f"),
                              ("VTI_Temp_K", 14, ".6f"), ("MagnetTemp_K", 14, ".6f"), ("Freq_GHz", 14, ".9f")],
-                      c.traces)
-        self.setup_vna(power_dbm=points[0])
+                      c.traces, append=self.append)
+        self.setup_vna(power_dbm=points[min(self.skip, len(points) - 1)])
         print("Turning RF OUTPUT OFF until temperature is stable...")
         self.vna.set_rf(False)
         table.create()
         self.goto_temperature(c.target_temp_k)
         self.check_sample(self.checked_status(), c.target_temp_k)
         for index, requested in enumerate(points, start=1):
+            if index <= self.skip:                              # devam: dosyada var
+                continue
             self.checkpoint(index, len(points))
             print(f"\n{'=' * 78}\nPOWER POINT {index}/{len(points)} | REQUESTED = {requested:+.2f} dBm\n{'=' * 78}")
             self.check_sample(self.checked_status(), c.target_temp_k)
@@ -798,10 +843,12 @@ class Experiment:
         if not points or not all(np.isfinite(points)):
             raise ValueError("Sıcaklık noktası yok ya da geçersiz.")
         table = Table(path, [("TargetTemp_K", 14, ".6f"), ("SampleTemp_K", 14, ".6f"), ("VTI_Temp_K", 14, ".6f"),
-                             ("MagnetTemp_K", 14, ".6f"), ("Freq_GHz", 14, ".9f")], c.traces)
+                             ("MagnetTemp_K", 14, ".6f"), ("Freq_GHz", 14, ".9f")], c.traces, append=self.append)
         self.setup_vna()
         table.create()
         for index, target in enumerate(points, start=1):
+            if index <= self.skip:                              # devam: dosyada var
+                continue
             self.checkpoint(index, len(points))
             print(f"\n{'=' * 78}\nTEMPERATURE POINT {index}/{len(points)} | TARGET = {target:.4f} K\n{'=' * 78}")
             self.goto_temperature(target)
@@ -1044,21 +1091,36 @@ def format_duration(seconds):
     return f"{minutes} dk" if minutes < 60 else f"{minutes // 60} sa {minutes % 60} dk"
 
 
+def check_resume(cfg, kind):
+    """Kaldığı yerden devam edilebilir mi; dosyada kaç nokta var. Kuyruğa eklerken ve iş başlarken çağrılır."""
+    if kind == "field" and cfg.adaptive_fine_step_oe > 0:
+        raise ValueError("Adaptive ince adım açıkken kaldığı yerden devam edilemez (ince noktalar ilk çalışmadaki "
+                         "rezonanslara göre seçilmişti). Kalan noktalar için yeni bir ölçüm başlat.")
+    done, total = done_points(cfg.resume_file), count_points(cfg, kind)
+    if done >= total:
+        raise ValueError(f"Dosyada zaten {done}/{total} nokta var; devam edilecek nokta yok.")
+    print(f">>> KALDIĞI YERDEN DEVAM: dosyada {done}/{total} nokta var, {done + 1}. noktadan devam "
+          f"(aynı dosyanın sonuna eklenir).")
+    return done
+
+
 def run(kind, cfg, atto, vna, on_point=None, on_step=None):
     """kind: field | vector | theta_phi | power | temperature. Sonunda RF her durumda kapatılır.
     PAUSE burada temizlenmez: kuyrukta bir sonraki işin başında da duraklayabilsin."""
     STOP.clear()
     exp = Experiment(cfg, atto, vna, on_point, on_step)
     exp.step("Hazırlık", kind)
-    path = data_path(cfg, kind)
+    path = cfg.resume_file or data_path(cfg, kind)
     start = time.perf_counter()
     print(f"\n{'=' * 78}\n{kind.upper()} SWEEP START\nData file: {path}\n{'=' * 78}")
     try:
         preflight(cfg, kind)
+        if cfg.resume_file:
+            exp.skip = check_resume(cfg, kind)
         exp.step("Hazırlık", "VNA trace'leri kuruluyor" if cfg.selected_traces else "VNA trace'leri okunuyor")
         vna.discover(cfg)              # tablo kolonları için trace'ler motorlardan önce bilinmeli
         config_path = os.path.splitext(path)[0] + "_config.json"
-        if os.path.exists(config_path):      # GUI deneyden önce yazdı: okunan trace'ler de girsin
+        if os.path.exists(config_path) and not cfg.resume_file:   # GUI yazdı: trace'ler de girsin (devamda eskisi kalır)
             cfg.save(config_path)
         getattr(exp, kind)(path)
         print(f"\n{'=' * 78}\n{kind.upper()} SWEEP FINISHED ✅\nData file: {path}\n{'=' * 78}")
