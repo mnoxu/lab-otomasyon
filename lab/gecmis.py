@@ -1,6 +1,7 @@
-# Ölçüm geçmişi: her ölçümün sonucu ve "nasıldı?" notu, veri dosyasının yanındaki <ad>_sonuc.json'da durur.
+# Ölçüm geçmişi: her ölçümün sonucu ve "nasıldı?" notu, ölçüm klasöründeki _kayitlar/<ad>_sonuc.json'da durur.
 # Merkezi bir veritabanı yok: klasör taşınsa / kopyalansa da geçmiş verisiyle birlikte gider.
 # Geçmiş sekmesi klasördeki *_config.json'ları tarar; _sonuc.json'u olmayan eski ölçümler "?" görünür.
+# Eski ölçümlerin yan dosyaları verinin hemen yanındadır: onlar yerinde okunur ve güncellenir.
 
 import os
 import re
@@ -8,12 +9,22 @@ import json
 from datetime import datetime
 
 SUFFIX = "_sonuc.json"
+SIDE_DIR = "_kayitlar"
 KIND_NAMES = {"field": "Field", "vector": "Vector |B|", "theta_phi": "Theta-Phi", "power": "Power",
               "temperature": "Temperature"}
 
 
+def side_path(data_path, suffix):
+    """Verinin yan dosyası (_config.json, _log.txt, _sonuc.json). Ölçüm klasöründe sadece veri kalsın diye
+    _kayitlar alt klasöründe; eski ölçümde dosya verinin yanındaysa o döner."""
+    folder, name = os.path.split(data_path)
+    stem = os.path.splitext(name)[0] + suffix
+    old = os.path.join(folder, stem)
+    return old if os.path.exists(old) else os.path.join(folder, SIDE_DIR, stem)
+
+
 def result_path(data_path):
-    return os.path.splitext(data_path)[0] + SUFFIX
+    return side_path(data_path, SUFFIX)
 
 
 def read_result(data_path):
@@ -30,6 +41,7 @@ def write_result(data_path, **fields):
     yazarken program kapanırsa yarım json kalmaz."""
     data = {**read_result(data_path), **fields}
     path = result_path(data_path)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1, ensure_ascii=False)
@@ -42,13 +54,13 @@ def set_note(data_path, note):
 
 
 def guess_kind(name):
-    """Eski ölçümler için deney türü dosya adından: YIG_field_20261008_143012.txt -> field."""
-    match = re.search(r"(?:^|_)(field|vector|theta_phi|power|temperature)_\d{8}_\d{6}", name)
+    """Eski ölçümler için deney türü dosya adından: YIG_field_Z_20261008_143012.txt -> field."""
+    match = re.search(r"(?:^|_)(field|vector|theta_phi|power|temperature)(?:_(?:[XYZ]|th[\d.]+))?_\d{8}_\d{6}", name)
     return match.group(1) if match else ""
 
 
-def scan(folder, depth=2):
-    """Klasördeki (ve alt klasörlerdeki, en fazla depth seviye) ölçümler, en yeni üstte.
+def scan(folder, depth=3):
+    """Klasördeki (ve alt klasörlerdeki, en fazla depth seviye; _kayitlar da bir seviye) ölçümler, en yeni üstte.
     Her biri: {'path','config','sample','operator','kind','series','status','message','date','duration_s',
     'points','note','cfg_note'}. Bozuk json'lar atlanır."""
     entries = []
@@ -69,10 +81,10 @@ def scan(folder, depth=2):
                     continue
             except (OSError, ValueError):
                 continue
-            stem = config[:-len("_config.json")]
-            data = os.path.join(root, os.path.basename(str(cfg.get("data_file") or "")))
+            home = os.path.dirname(root) if os.path.basename(root) == SIDE_DIR else root
+            data = os.path.join(home, os.path.basename(str(cfg.get("data_file") or "")))
             if not os.path.isfile(data):          # klasör taşınmış / adı elle verilmiş
-                data = stem + ".txt"
+                data = os.path.join(home, name[:-len("_config.json")] + ".txt")
             result = read_result(data)
             if result.get("finished"):
                 date = result["finished"]

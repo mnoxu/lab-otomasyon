@@ -231,8 +231,9 @@ Aynı deneyi farklı değerlerle çok kez çalıştırmak için. Ör. 4 sıcakl�
 
 Field / Vector / Theta-Phi'de **Hedef sıcaklık** taranıyorsa mod otomatik **SET_AND_WAIT** yapılır.
 
-Serinin dosyaları seri adını ve sırasını taşır: `YIG-3_seri_1015_1430-03_field_20261015_143200.txt`.
+Serinin dosyaları seri adını ve sırasını taşır: `YIG-3_seri_1015_1430-03_field_Z_20261015_143200.txt`.
 Seri adı, sırası ve değişen ayarlar `_config.json`'a da yazılır.
+Çok eksenli Field'de her eksen kendi serisi olur (`seri_1015_1430_Z`, `seri_1015_1430_X`); 3 değer × 3 eksen = 9 iş.
 
 ### Seri özeti
 
@@ -341,16 +342,37 @@ Deney başlatmak Telegram'dan **yapılamaz**, sadece bilgisayardan, ARM ile.
 
 ## 11. Veri dosyaları
 
-Her deney **Kayıt klasörü** (varsayılan `Belgeler\olcumler`) içine üç dosya yazar:
+Birden çok tarama içeren ölçüm otomatik olarak işlere bölünür, her tarama kendi dosyasına yazılır:
+
+- **Field:** eksen başına bir iş: `YIG-3_field_Z_tarih.txt`, `YIG-3_field_X_tarih.txt`.
+- **Theta-Phi** (θ ve φ ikisi de taranıyorsa): θ başına bir iş: `YIG-3_theta_phi_th30_tarih.txt`. φ sabitse tek dosya kalır.
+
+Elle dosya adı verdiysen adın sonuna eklenir (`olcum_Z.txt`, `olcum_th30.txt`). İşler arasında RF kapanıp açılır,
+VNA yeniden ayarlanır ve mod `SET_AND_WAIT` ise sıcaklık yeniden beklenir. **Mıknatıs sıcaklık artışı** sınırı her
+işin başından yeniden sayılır. Field her eksenden sonra alanı sıfırlar. Theta-Phi'de **Bitince alanı sıfırla** açıksa
+alan her θ'dan sonra 0'a iner ve her θ'a 0'dan çıkılır; kapalıysa alan θ'lar arasında korunur.
+Gidiş-dönüş taramaları (ör. `0,10,3000,-10,0`) histerezis bozulmasın diye tek dosyada kalır.
+
+Her deney **Kayıt klasörü** (varsayılan `Belgeler\olcumler`) içine şunları yazar; klasörde sadece ölçüm verisi görünür:
 
 | Dosya | İçerik |
 |---|---|
 | `<ad>.txt` | Ölçüm verisi; notebook'larla **aynı format**. Her ölçüm noktası = **Nokta sayısı** satır (her frekans bir satır). Her noktadan hemen sonra diske yazılır. |
-| `<ad>_config.json` | O deneyin bütün ayarları. **Dosya → Ayar yükle…** ile geri yüklenebilir. |
-| `<ad>_log.txt` | O deneyin bütün log'u (hatalar dahil). Sorun olursa bu dosyayı gönder. |
+| `_kayitlar\<ad>_config.json` | O deneyin bütün ayarları. **Dosya → Ayar yükle…** ile geri yüklenebilir. |
+| `_kayitlar\<ad>_log.txt` | O deneyin bütün log'u (hatalar dahil). Sorun olursa bu dosyayı gönder. |
+| `_kayitlar\<ad>_sonuc.json` | Sonuç, süre ve ölçüm notu; Geçmiş sekmesi bunu okur. |
 
-**Veri** sekmesi: eski bir TXT'yi açar, aynı grafiklerle gösterir. **Nokta** kaydırıcısıyla
-ölçümler arasında gezersin. x ekseni otomatik seçilir, listeden değiştirilebilir. Altta o dosyanın `_config.json`'u görünür.
+Ölçümü başka yere taşırken `_kayitlar` klasörünü de taşı; yoksa ayarları ve notu Geçmiş'te görünmez. Eski ölçümlerin
+yan dosyaları verinin yanında kalır ve aynı şekilde çalışır.
+
+**Veri** sekmesi: eski bir TXT'yi açar. Altta o dosyanın `_config.json`'u görünür. İki görünüm vardır:
+
+- **Serbest grafik:** X, Y ve renk kolonunu dosyadan seçersin. **X ↔ Y** eksenleri değiştirir. **Harita** seçilen kolonu
+  renkle çizer (renk tablosu ve min/max seçilebilir); **Çizgi** tek kesit gösterir, **Kesit** kaydırıcısıyla gezersin.
+  Fareyle yakınlaştırılır, sağ tık → **View All** bütün grafiğe döner. **Grafiği kaydet…** PNG ya da PDF yazar.
+  Yeni dosya açınca elle seçtiğin kolonlar korunur; otomatik seçilen kolon yeni dosyanınkine geçer (Z dosyasından X dosyasına `Bz` → `Bx`).
+- **Ölçüm noktaları:** canlı ekranla aynı grafikler. **Nokta** kaydırıcısıyla ölçümler arasında gezersin; x ekseni
+  otomatik seçilir, listeden değiştirilebilir.
 
 **Dosya → Ayar yükle / kaydet:** bir deneyin ayarlarını JSON olarak sakla, sonra geri yükle.
 Eski bir deneyi aynen tekrarlamak için onun `_config.json`'unu yükleyebilirsin, ama içinde o deneyin dosya adı

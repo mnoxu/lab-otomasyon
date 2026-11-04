@@ -6,6 +6,7 @@ import os
 import numpy as np
 
 from lab.config import label
+from lab.gecmis import SIDE_DIR
 
 
 def resonance_signal(values, fmt):
@@ -122,17 +123,67 @@ def default_x(fixed, spread):
 
 
 # ------------------------------------------------------------------
+# Serbest grafik (Veri sekmesi): dosyanın kolonlarından harita ve tek kesit çizgi
+# ------------------------------------------------------------------
+
+def map_grid(x, y, z, n):
+    """Kolonları haritaya dizer; n = bir taramadaki satır sayısı. Döndürür: sıralı x, sıralı y, Z[y sırası, x sırası]."""
+    m = z.size // n
+    if n < 2 or m < 2:
+        raise ValueError("Harita için dosyada birden fazla tarama olmalı.")
+    if np.ptp(x[:n]) == 0 and np.ptp(y[:n]) > 0:
+        slow, fast, swap = x, y, False
+    elif np.ptp(y[:n]) == 0 and np.ptp(x[:n]) > 0:
+        slow, fast, swap = y, x, True
+    else:
+        raise ValueError("Harita için eksenlerden biri tarama içinde sabit, diğeri değişken olmalı.")
+    if not np.allclose(fast[:n], fast[n:2 * n]):
+        raise ValueError("Bu eksen taramalar arasında tekrar etmiyor; harita olmaz, 'Çizgi' modunu dene.")
+    slow_v, fast_v = slow[:m * n:n], fast[:n]
+    a, b = np.argsort(slow_v, kind="stable"), np.argsort(fast_v, kind="stable")     # alan aşağı da taranmış olabilir
+    Z = z[:m * n].reshape(m, n)[a][:, b]
+    return (fast_v[b], slow_v[a], Z) if swap else (slow_v[a], fast_v[b], Z.T)
+
+
+def line_slice(x, y, n, i):
+    """Tek çizgi: bütün bir tarama ya da (eksen tarama içinde sabitse) her taramanın aynı frekans noktası.
+    Döndürür: (dilim, kesit sayısı)."""
+    if n < 2:
+        return slice(None), 1
+    if np.ptp(x[:n]) == 0 or np.ptp(y[:n]) == 0:
+        return slice(min(i, n - 1), x.size - x.size % n, n), n
+    count = x.size // n
+    i = min(i, count - 1)
+    return slice(i * n, (i + 1) * n), count
+
+
+def uniform_axis(values, Z, axis, limit=2000):
+    """Görüntü düzgün ızgara ister: düzensiz aralıklı eksende her hücre en yakın ölçümü gösterir.
+    ponytail: üst üste binen değerlerde (gidiş-dönüş) ilki görünür; ayrı görmek için 'Çizgi' modu."""
+    steps = np.diff(values)
+    steps = steps[steps > 0]
+    if steps.size == 0 or (steps.size == len(values) - 1 and np.allclose(steps, steps.min(), rtol=1e-3)):
+        return values, Z
+    n = min(int(round((values[-1] - values[0]) / steps.min())) + 1, limit)
+    grid = np.linspace(values[0], values[-1], n)
+    return grid, np.take(Z, np.abs(values[None, :] - grid[:, None]).argmin(axis=1), axis=axis)
+
+
+# ------------------------------------------------------------------
 # Seri özeti: "Seri üret" ile üretilen ölçümlerin rezonanslarını tek grafikte toplar
 # ------------------------------------------------------------------
 
 def find_series(folder):
     """Klasördeki seriler (_config.json'lardan): {seri_adı: [(sıra, veri_yolu, ayarlar)]}, sıraya göre."""
     found = {}
-    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+    configs = [(folder, n) for n in os.listdir(folder)] if os.path.isdir(folder) else []
+    side = os.path.join(folder, SIDE_DIR)
+    configs += [(side, n) for n in os.listdir(side)] if os.path.isdir(side) else []
+    for where, name in sorted(configs, key=lambda c: c[1]):
         if not name.endswith("_config.json"):
             continue
         try:
-            with open(os.path.join(folder, name), encoding="utf-8") as f:
+            with open(os.path.join(where, name), encoding="utf-8") as f:
                 cfg = json.load(f)
             series = cfg.get("series")
             data = os.path.join(folder, os.path.basename(str(cfg.get("data_file") or "")))

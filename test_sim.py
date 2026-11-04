@@ -33,7 +33,25 @@ def rows(path):
 
 def test_analysis():
     import numpy as np
-    from lab.analysis import find_resonance
+    from lab.analysis import find_resonance, line_slice, map_grid, uniform_axis
+    # serbest grafik: 2 tarama x 3 frekans, alan aşağı taranmış
+    b = np.repeat([100.0, 50.0], 3)
+    f = np.tile([1.0, 2.0, 3.0], 2)
+    s = np.array([-1.0, -2, -3, -4, -5, -6])
+    xs, ys, Z = map_grid(b, f, s, 3)
+    assert list(xs) == [50, 100] and list(ys) == [1, 2, 3] and Z.shape == (3, 2) and Z[0, 0] == -4 and Z[2, 1] == -3
+    xs2, ys2, Z2 = map_grid(f, b, s, 3)                             # X ↔ Y: haritanın devriği
+    assert list(xs2) == [1, 2, 3] and np.array_equal(Z2, Z.T)
+    for bad in ((b, s, f, 3), (b, f, s, 6)):                        # iki eksen de değişken / tek tarama
+        try:
+            map_grid(*bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    assert line_slice(f, s, 3, 1) == (slice(3, 6), 2)               # frekansa karşı: ikinci tarama
+    assert line_slice(b, s, 3, 1) == (slice(1, 6, 3), 3)            # alana karşı: her taramanın 2. frekansı
+    g, Zu = uniform_axis(np.array([0.0, 10, 30]), np.array([[1.0], [2], [3]]), 0)   # düzensiz aralık: en yakın ölçüm
+    assert list(g) == [0, 10, 20, 30] and list(Zu[:, 0]) == [1, 2, 2, 3]
     f = np.linspace(12e9, 13e9, 2001)
     f0, width = 12.4e9, 20e6
     s = 1 - 0.8 / (1 + 2j * (f - f0) / width)                 # |S|² çukuru: FWHM = width
@@ -75,7 +93,20 @@ def test_helpers():
             pass
     assert sweeps.safe_name(" YIG #3 / film ") == "YIG_3_film"
     cfg = Config(sample_name="YIG #3", output_dir="out")
-    assert os.path.basename(sweeps.data_path(cfg, "field")).startswith("YIG_3_field_")
+    assert os.path.basename(sweeps.data_path(cfg, "field")).startswith("YIG_3_field_Z_")
+    three = dict(axis_order=["Z", "X"], field_segments_oe={"X": [(0, 10, 10)], "Y": [], "Z": [(0, 20, 10)]})
+    parts = sweeps.split_jobs(Config(data_file="a.txt", series="s", **three), "field")
+    assert [(p.axis_order, p.data_file, p.series) for p in parts] == [(["Z"], "a_Z.txt", "s_Z"), (["X"], "a_X.txt", "s_X")]
+    assert [sweeps.count_points(p, "field") for p in parts] == [3, 2]
+    assert "_field_X_" in sweeps.data_path(sweeps.split_jobs(Config(sample_name="YIG", **three), "field")[1], "field")
+    assert len(sweeps.split_jobs(Config(resume_file="yarim.txt", **three), "field")) == 1   # eski dosyaya devam
+    assert len(sweeps.split_jobs(Config(**three), "vector")) == 1
+    angles = dict(theta_start_deg=0, theta_stop_deg=45, theta_step_deg=22.5, phi_start_deg=0, phi_stop_deg=20, phi_step_deg=10)
+    parts = sweeps.split_jobs(Config(**angles), "theta_phi")
+    assert [(p.theta_start_deg, p.theta_stop_deg) for p in parts] == [(0, 0), (22.5, 22.5), (45, 45)]
+    assert [sweeps.count_points(p, "theta_phi") for p in parts] == [3, 3, 3]
+    assert "theta_phi_th22.5_" in sweeps.data_path(parts[1], "theta_phi")
+    assert len(sweeps.split_jobs(Config(**{**angles, "phi_stop_deg": 0}), "theta_phi")) == 1   # tek φ: zaten tek tarama
     assert sweeps.format_duration(90 * 60) == "1 sa 30 dk" and sweeps.format_duration(300) == "5 dk"
     ps = sweeps.parse_segments
     assert ps("0,50,1000,100,3000") == [(0, 1000, 50), (1000, 3000, 100)]       # başla, adım, bitir, adım, bitir
@@ -464,7 +495,7 @@ def test_history(tmp):
     import json
     import shutil
     from lab import gecmis
-    from lab.analysis import series_curves
+    from lab.analysis import find_series, series_curves
     folder = os.path.join(tmp, "gecmis")
     os.makedirs(folder)
     cfg, atto, vna = make(folder, sample_name="YIG-3", note="yeni kablo", temperature_mode="CHECK_ONLY",
@@ -493,6 +524,19 @@ def test_history(tmp):
         [("b", 2, 3), ("c", None, 0)]
     curves = series_curves([(1, new_e["path"], {**new_e["cfg"], "series_params": [], "_label": "dün"})])
     assert curves[0]["label"] == "dün" and "error" not in curves[0], curves[0]
+    # yeni düzen: ölçüm klasöründe sadece veri, yan dosyalar _kayitlar'da; Geçmiş ve Seri özeti yine bulur
+    tidy = os.path.join(tmp, "duzenli")
+    os.makedirs(os.path.join(tidy, gecmis.SIDE_DIR))
+    data = os.path.join(tidy, "YIG-3_field_Z_20261105_010101.txt")
+    shutil.copy(path, data)
+    cfg.data_file, cfg.series, cfg.series_index = data, "s", 1
+    cfg.save(gecmis.side_path(data, "_config.json"))
+    gecmis.write_result(data, kind="field", status="bitti")
+    assert sorted(os.listdir(tidy)) == sorted([os.path.basename(data), gecmis.SIDE_DIR])
+    entry = gecmis.scan(tidy)[0]
+    assert entry["path"] == data and entry["status"] == "bitti" and entry["kind"] == "field", entry
+    assert find_series(tidy)["s"][0][1] == data
+    assert gecmis.guess_kind("a_theta_phi_th22.5_20261105_010101.txt") == "theta_phi"
     print("OK history + notes")
 
 

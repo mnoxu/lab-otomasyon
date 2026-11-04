@@ -100,6 +100,7 @@ EN = {
     "{0}: dışarıdan değişiklik": "{0}: external change",
     "Sürüm kontrolü: {0}": "Version check: {0}",
     "Bütün eksenler 0 Oe": "All axes 0 Oe",
+    "ℹ {0} ayrı ölçüm yapılacak, her biri kendi dosyasına: {1}.": "ℹ {0} separate measurements will be made, each to its own file: {1}.",
     "ℹ Kuyrukta bekleyen {0} iş var. START sadece bu formdaki deneyi çalıştırır; kuyruk için: Kuyruk sekmesi → ARM → ▶ KUYRUĞU BAŞLAT.": "ℹ There are {0} jobs waiting in the queue. START only runs the experiment in this form; for the queue: Queue tab → ARM → ▶ START QUEUE.",
     "Deneyi başlat": "Start experiment",
     "{0}\n\n{1} nokta, en az ≈ {2}\nTrace'ler: {3}\nVNA: {4} GHz ± {5} GHz, {6} nokta, {7} Hz IFBW{8}{9}{10}\n\nBaşlatılsın mı?": "{0}\n\n{1} points, at least ≈ {2}\nTraces: {3}\nVNA: {4} GHz ± {5} GHz, {6} points, {7} Hz IFBW{8}{9}{10}\n\nStart?",
@@ -399,6 +400,23 @@ EN = {
     "x ekseni:": "x axis:",
     "Nokta:": "Point:",
     "(_config.json yok)": "(no _config.json)",
+    "Serbest grafik": "Free plot",
+    "Ölçüm noktaları": "Measurement points",
+    "X ekseni": "X axis",
+    "Y ekseni": "Y axis",
+    "Çizgi (tek kesit)": "Line (single cut)",
+    "Renk": "Color",
+    "Renk: {0}": "Color: {0}",
+    "Renk tablosu": "Color table",
+    "Renk aralığı min / max (boş = otomatik)": "Color range min / max (empty = automatic)",
+    "Kesit": "Cut",
+    "Kesit {0}/{1}": "Cut {0}/{1}",
+    "Grafiği kaydet…": "Save plot…",
+    "Grafiği kaydet": "Save plot",
+    "Kaydedilemedi:\n{0}\n{1}": "Could not save:\n{0}\n{1}",
+    "Harita için dosyada birden fazla tarama olmalı.": "A map needs more than one sweep in the file.",
+    "Harita için eksenlerden biri tarama içinde sabit, diğeri değişken olmalı.": "For a map, one axis must stay fixed within a sweep and the other must change.",
+    "Bu eksen taramalar arasında tekrar etmiyor; harita olmaz, 'Çizgi' modunu dene.": "This axis does not repeat between sweeps, so a map is not possible; try 'Line' mode.",
     "son_dosyalar.json yazılamadı:": "Could not write son_dosyalar.json:",
     "Seri özeti": "Series summary",
     "Ölçümleri karşılaştır": "Compare measurements",
@@ -422,7 +440,7 @@ EN = {
     "Karşılaştırma": "Comparison",
     "Kaydedilemedi": "Could not save",
     "(veri dosyası yok)": "(no data file)",
-    "Çift tıkla, yaz, Enter: ölçümün yanındaki _sonuc.json'a kaydedilir.": "Double click, type, Enter: saved to the _sonuc.json next to the measurement.",
+    "Çift tıkla, yaz, Enter: ölçümün _sonuc.json dosyasına kaydedilir.": "Double click, type, Enter: saved to the measurement's _sonuc.json file.",
     "serideki": "a series",
     "seçilen": "a selected",
     "Kolon sayısı başlıkla uyuşmuyor: {0} vs {1}": "Column count does not match the header: {0} vs {1}",
@@ -549,11 +567,12 @@ EN = {
     "Birden fazla eksen sıfırdan farklıyken (vektör alan) toplam |B| için üst sınır; donanım sınırı 10000 Oe (1 T), burası ancak daha küçük olabilir. None = donanım sınırı. TEK EKSENLİ hedefe uygulanmaz: Z tek başına 9 T'ye çıkabilir.": "Upper limit for the total |B| when more than one axis is non-zero (vector field); the hardware limit is 10000 Oe (1 T), this can only be smaller. None = hardware limit. Not applied to a SINGLE-AXIS target: Z alone can go up to 9 T.",
     "Mıknatıs sıcaklığı bunu aşarsa deney durur; quench sıcaklığından (7.9 K) küçük olmalı. None olsa bile 7.0 K'nin üstünde deney her zaman durur.": "If the magnet temperature exceeds this, the run stops; must be below the quench temperature (7.9 K). Even if None, a run always stops above 7.0 K.",
     "Mıknatıs sıcaklığı deney başına göre bu kadar artarsa deney durur. None = kontrol yok.": "If the magnet temperature rises by this much compared to the start of the run, the run stops. None = no check.",
-    "Tablodaki her satır bir eksen: başla, sonra adım, bitir (dahil) ikilileri; her parça bir öncekinin bittiği yerden devam eder. Ör. 0,50,1000,100,3000 = 0'dan 1000'e 50'şer, sonra 3000'e 100'er Oe. Ondalık için nokta (0.5). Azalan parça için adımı negatif ver, ör. 100,-20,-100. Eksenler tablodaki sırayla taranır; bir eksen taranırken diğer ikisi 0 Oe'de tutulur.":
+    "Tablodaki her satır bir eksen: başla, sonra adım, bitir (dahil) ikilileri; her parça bir öncekinin bittiği yerden devam eder. Ör. 0,50,1000,100,3000 = 0'dan 1000'e 50'şer, sonra 3000'e 100'er Oe. Ondalık için nokta (0.5). Azalan parça için adımı negatif ver, ör. 100,-20,-100. Eksenler tablodaki sırayla taranır; her eksen ayrı iştir ve kendi dosyasına kaydedilir. Bir eksen taranırken diğer ikisi 0 Oe'de tutulur.":
         "Each row in the table is an axis: start, then step, stop (inclusive) pairs; each segment continues "
         "from where the previous one ended. E.g. 0,50,1000,100,3000 = 0 to 1000 in steps of 50, then to 3000 in steps of 100 Oe. "
         "Use a dot for decimals (0.5). For a decreasing segment give a negative step, e.g. 100,-20,-100. "
-        "Axes are swept in table order; while one axis is swept, the other two are held at 0 Oe.",
+        "Axes are swept in table order; each axis is a separate job saved to its own file. "
+        "While one axis is swept, the other two are held at 0 Oe.",
     "|B| değerleri: başla, sonra adım, bitir (dahil) ikilileri. Ör. 0,50,1000,100,3000 = 0'dan 1000'e 50'şer, sonra 3000'e 100'er Oe. Ondalık için nokta (0.5). Azalan parça için adımı negatif ver. Yön theta/phi ile verilir.":
         "|B| values: start, then step, stop (inclusive) pairs. E.g. 0,50,1000,100,3000 = 0 to 1000 "
         "in steps of 50, then to 3000 in steps of 100 Oe. Use a dot for decimals (0.5). For a decreasing "

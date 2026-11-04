@@ -307,7 +307,8 @@ HELP = {
     "field_segments_oe": "Tablodaki her satır bir eksen: başla, sonra adım, bitir (dahil) ikilileri; her parça bir "
                          "öncekinin bittiği yerden devam eder. Ör. 0,50,1000,100,3000 = 0'dan 1000'e 50'şer, sonra "
                          "3000'e 100'er Oe. Ondalık için nokta (0.5). Azalan parça için adımı negatif ver, ör. 100,-20,-100. "
-                         "Eksenler tablodaki sırayla taranır; bir eksen taranırken diğer ikisi 0 Oe'de tutulur.",
+                         "Eksenler tablodaki sırayla taranır; her eksen ayrı iştir ve kendi dosyasına kaydedilir. "
+                         "Bir eksen taranırken diğer ikisi 0 Oe'de tutulur.",
     "adaptive_fine_step_oe": "0 = kapalı. Açıksa: tablodaki (kaba) tarama bitince, rezonansın hızlı değiştiği ya da "
                              "bulunamadığı iki komşu nokta arası bu adımla yeniden ölçülür (aynı dosyaya). "
                              "Kaba adımdan küçük olmalı. Ör. kaba 100 Oe, ince 20 Oe.",

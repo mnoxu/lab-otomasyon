@@ -2,15 +2,17 @@
 # Bir "nokta" = {"index", "total", "x", "x_label", "freq_hz", "data": {trace: dizi | {"real","imag"}}}
 
 import os
+import re
 import json
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6 import QtCore, QtWidgets
+import pyqtgraph.exporters
+from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 
-from lab.analysis import (default_x, find_resonance, find_series, read_txt, series_curves,
-                          split_points, write_series_csv)
+from lab.analysis import (default_x, find_resonance, find_series, line_slice, map_grid, read_txt, series_curves,
+                          split_points, uniform_axis, write_series_csv)
 from lab.vna import TRACE_DEFINITIONS, TRACE_FORMAT_INFO
 from lab import gecmis
 from lab.config import label as nice
@@ -272,6 +274,228 @@ class SweepPlots(QtWidgets.QWidget):
 
 
 # ------------------------------------------------------------------
+# Serbest grafik: dosyanın kolonlarından eksen seçilerek çizilir
+# ------------------------------------------------------------------
+
+COLOR_MAPS = {     # Igor'un Rainbow'u: düşük kırmızı, yüksek mor
+    "Igor Rainbow": pg.ColorMap(np.linspace(0, 1, 6), [(255, 0, 0), (255, 255, 0), (0, 255, 0), (0, 255, 255),
+                                                       (0, 0, 255), (128, 0, 255)]),
+    "viridis": "viridis", "magma": "magma",
+    "gri": pg.ColorMap([0, 1], [(0, 0, 0), (255, 255, 255)]),
+}
+
+
+def write_pdf(widget, path):
+    """Pencerede görünen grafiği tek sayfalık PDF yapar: eksenler ve çizgiler vektör, harita görüntü olarak."""
+    writer = QtGui.QPdfWriter(path)
+    writer.setPageSize(QtGui.QPageSize(QtCore.QSizeF(widget.size()), QtGui.QPageSize.Point))
+    writer.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0))
+    painter = QtGui.QPainter(writer)
+    if not painter.isActive():
+        raise OSError("PDF dosyası yazılamıyor (başka programda açık olabilir).")
+    painter.scale(writer.logicalDpiX() / 72, writer.logicalDpiY() / 72)
+    widget.render(painter)
+    painter.end()
+
+
+class FreePlot(QtWidgets.QWidget):
+    """X, Y ve renk kolonu dosyadan seçilir; harita ya da tek kesit çizgi olarak çizilir."""
+
+    def __init__(self):
+        super().__init__()
+        self.table, self.n, self.path, self.defaults, self.view = {}, 1, "", ("", "", ""), None
+        h = QtWidgets.QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        side = QtWidgets.QWidget()
+        side.setFixedWidth(250)
+        form = QtWidgets.QVBoxLayout(side)
+        form.setContentsMargins(0, 0, 6, 0)
+
+        self.boxes = {}
+
+        def add_box(layout, key, text):
+            self.boxes[key] = QtWidgets.QComboBox()
+            self.boxes[key].currentTextChanged.connect(self.draw)
+            layout.addWidget(QtWidgets.QLabel(text))
+            layout.addWidget(self.boxes[key])
+
+        add_box(form, "x", "X ekseni")
+        add_box(form, "y", "Y ekseni")
+        swap = QtWidgets.QPushButton("X ↔ Y")
+        swap.clicked.connect(self.swap_axes)
+        form.addWidget(swap)
+        self.map_radio = QtWidgets.QRadioButton("Harita", checked=True)
+        self.map_radio.toggled.connect(self.draw)
+        form.addWidget(self.map_radio)
+        form.addWidget(QtWidgets.QRadioButton("Çizgi (tek kesit)"))
+
+        self.map_options = QtWidgets.QWidget()
+        options = QtWidgets.QVBoxLayout(self.map_options)
+        options.setContentsMargins(0, 0, 0, 0)
+        add_box(options, "z", "Renk")
+        options.addWidget(QtWidgets.QLabel("Renk tablosu"))
+        self.cmap = QtWidgets.QComboBox()
+        self.cmap.addItems(list(COLOR_MAPS))
+        self.cmap.currentTextChanged.connect(self.draw)
+        options.addWidget(self.cmap)
+        options.addWidget(QtWidgets.QLabel("Renk aralığı min / max (boş = otomatik)"))
+        limits = QtWidgets.QHBoxLayout()
+        self.vmin, self.vmax = QtWidgets.QLineEdit(), QtWidgets.QLineEdit()
+        for edit in (self.vmin, self.vmax):
+            edit.editingFinished.connect(self.draw)
+            limits.addWidget(edit)
+        options.addLayout(limits)
+        form.addWidget(self.map_options)
+
+        self.line_options = QtWidgets.QWidget()
+        options = QtWidgets.QVBoxLayout(self.line_options)
+        options.setContentsMargins(0, 0, 0, 0)
+        self.section_label = QtWidgets.QLabel("Kesit")
+        options.addWidget(self.section_label)
+        self.slider = QtWidgets.QSlider(Qt.Horizontal)
+        self.slider.valueChanged.connect(self.draw)
+        options.addWidget(self.slider)
+        form.addWidget(self.line_options)
+
+        save = QtWidgets.QPushButton("Grafiği kaydet…")
+        save.clicked.connect(self.save)
+        form.addWidget(save)
+        self.status = QtWidgets.QLabel("", objectName="caption", wordWrap=True)
+        form.addWidget(self.status)
+        form.addStretch(1)
+        h.addWidget(side)
+
+        self.map_plot = pg.PlotWidget()
+        self.img = pg.ImageItem()
+        self.map_plot.addItem(self.img)
+        self.cbar = pg.ColorBarItem(colorMap=COLOR_MAPS["Igor Rainbow"], interactive=False)
+        self.cbar.setImageItem(self.img, insert_in=self.map_plot.getPlotItem())
+        self.line_plot = pg.PlotWidget()
+        self.line_plot.showGrid(x=True, y=True, alpha=0.2)
+        self.curve = self.line_plot.plot(pen=pg.mkPen(col("#4fe3c1"), width=1.5))
+        self.stack = QtWidgets.QStackedWidget()
+        self.stack.addWidget(self.map_plot)
+        self.stack.addWidget(self.line_plot)
+        h.addWidget(self.stack, 1)
+
+    def set_table(self, header, data, x_default, path):
+        """Dosyadan okunmuş kolonlar. Elle seçilen kolonlar yeni dosyada da varsa korunur; önceki dosyanın varsayılanı
+        yeni dosyanınkine geçer (Z dosyasından X dosyasına: Bz → Bx, X ↔ Y yapılmışsa o da kalır)."""
+        self.table = dict(zip(header, data.T))
+        self.path = path
+        drops = np.flatnonzero(np.diff(self.table["Freq_GHz"]) < 0)     # split_points ile aynı: frekans başa döner
+        self.n = int(drops[0]) + 1 if drops.size else len(data)
+        z = next((c for c in header if "MLOG" in c), header[-1])
+        defaults = (x_default if x_default in self.table else header[0], "Freq_GHz", z)
+        renames = dict(zip(self.defaults, defaults))
+        self.defaults = defaults
+        for key, default in zip("xyz", defaults):
+            box = self.boxes[key]
+            keep = box.currentText()
+            value = renames.get(keep, keep) if keep else default
+            box.blockSignals(True)
+            box.clear()
+            box.addItems(header)
+            box.setCurrentText(value if value in self.table else default)
+            box.blockSignals(False)
+        self.view = None
+        self.draw()
+
+    def swap_axes(self):
+        x, y = self.boxes["x"].currentText(), self.boxes["y"].currentText()
+        for box in self.boxes.values():
+            box.blockSignals(True)
+        self.boxes["x"].setCurrentText(y)
+        self.boxes["y"].setCurrentText(x)
+        for box in self.boxes.values():
+            box.blockSignals(False)
+        self.draw()
+
+    def color_range(self, Z):
+        finite = Z[np.isfinite(Z)]
+        lo, hi = (float(finite.min()), float(finite.max())) if finite.size else (0.0, 1.0)
+        for i, edit in enumerate((self.vmin, self.vmax)):
+            try:
+                value = float(edit.text().replace(",", "."))
+            except ValueError:
+                continue
+            lo, hi = (value, hi) if i == 0 else (lo, value)
+        return lo, hi if hi > lo else lo + 1
+
+    def draw(self, *_):
+        if not self.table:
+            return
+        names = [self.boxes[k].currentText() for k in "xyz"]
+        if not all(n in self.table for n in names):
+            return
+        mapped = self.map_radio.isChecked()
+        self.map_options.setVisible(mapped)
+        self.line_options.setVisible(not mapped)
+        plot = self.map_plot if mapped else self.line_plot
+        self.stack.setCurrentWidget(plot)
+        self.status.setText("")
+        try:
+            (self.draw_map if mapped else self.draw_line)(*names)
+        except ValueError as error:
+            self.img.clear()
+            self.curve.setData([], [])
+            self.status.setText(t(str(error)))
+        plot.setLabel("bottom", names[0])
+        plot.setLabel("left", names[1])
+        view = (self.path, names[0], names[1], mapped)
+        if view != self.view:           # eksen değişmediyse kullanıcının yakınlaştırması kalsın
+            self.view = view
+            plot.autoRange()
+
+    def draw_map(self, xn, yn, zn):
+        xs, ys, Z = map_grid(self.table[xn], self.table[yn], self.table[zn], self.n)
+        xs, Z = uniform_axis(xs, Z, 1)
+        ys, Z = uniform_axis(ys, Z, 0)
+        self.img.setImage(Z.T, autoLevels=False)
+        dx = (xs[-1] - xs[0]) / (len(xs) - 1) or 1.0
+        dy = (ys[-1] - ys[0]) / (len(ys) - 1) or 1.0
+        self.img.setRect(QtCore.QRectF(xs[0] - dx / 2, ys[0] - dy / 2, xs[-1] - xs[0] + dx, ys[-1] - ys[0] + dy))
+        self.cbar.setColorMap(COLOR_MAPS[self.cmap.currentText()])
+        self.cbar.setLevels(self.color_range(Z))
+        self.map_plot.setTitle(f"Renk: {zn}")
+
+    def draw_line(self, xn, yn, _zn):
+        x, y = self.table[xn], self.table[yn]
+        where, count = line_slice(x, y, self.n, self.slider.value())
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, count - 1)
+        self.slider.blockSignals(False)
+        self.section_label.setText(f"Kesit {self.slider.value() + 1}/{count}")
+        self.curve.setData(x[where], y[where])
+        held = [*self.defaults[:2], *[c for c in self.table if "Temp" in c][:1]]
+        self.line_plot.setTitle(" · ".join(f"{c} = {self.table[c][where][0]:.6g}" for c in held
+                                           if np.ptp(self.table[c][where]) == 0))
+
+    def save(self):
+        if not self.table:
+            return
+        short = lambda name: re.sub(r"\W+", "", name)
+        stem = os.path.splitext(self.path)[0]
+        name = f"{stem}_{short(self.boxes['y'].currentText())}vs{short(self.boxes['x'].currentText())}.png"
+        path, chosen = QtWidgets.QFileDialog.getSaveFileName(self, "Grafiği kaydet", name, "PNG (*.png);;PDF (*.pdf)")
+        if not path:
+            return
+        wanted = ".pdf" if "pdf" in chosen.lower() else ".png"
+        stem, ext = os.path.splitext(path)
+        path = stem + wanted if ext.lower() in (".png", ".pdf") else path + wanted     # th22.5 gibi adlardaki nokta uzantı değil
+        plot = self.stack.currentWidget()
+        try:
+            if wanted == ".pdf":        # ponytail: pyqtgraph 0.14 SVG yazamıyor (SVGExporter hata veriyor); PDF Qt'den
+                write_pdf(plot, path)
+            else:
+                exporter = pg.exporters.ImageExporter(plot.getPlotItem())
+                exporter.parameters()["width"] = 2400
+                exporter.export(path)
+        except Exception as error:      # ör. dosya başka programda açık
+            QtWidgets.QMessageBox.warning(self, "Grafiği kaydet", f"Kaydedilemedi:\n{path}\n{error}")
+
+
+# ------------------------------------------------------------------
 # Veri görüntüleyici
 # ------------------------------------------------------------------
 
@@ -302,16 +526,23 @@ class Viewer(QtWidgets.QMainWindow):
         bar.addWidget(open_btn)
         bar.addWidget(recent_btn)
         bar.addWidget(self.file_label, 1)
-        bar.addWidget(QtWidgets.QLabel("x ekseni:"))
-        bar.addWidget(self.x_combo)
         v.addLayout(bar)
+        points_page = QtWidgets.QWidget()
+        points = QtWidgets.QVBoxLayout(points_page)
         row = QtWidgets.QHBoxLayout()
         row.addWidget(QtWidgets.QLabel("Nokta:"))
         row.addWidget(self.slider, 1)
         row.addWidget(self.slider_label)
-        v.addLayout(row)
+        row.addWidget(QtWidgets.QLabel("x ekseni:"))
+        row.addWidget(self.x_combo)
+        points.addLayout(row)
         self.plots = SweepPlots(live=False)
-        v.addWidget(self.plots, 1)
+        points.addWidget(self.plots, 1)
+        self.free = FreePlot()
+        tabs = QtWidgets.QTabWidget()
+        tabs.addTab(self.free, "Serbest grafik")
+        tabs.addTab(points_page, "Ölçüm noktaları")
+        v.addWidget(tabs, 1)
         self.config_text = QtWidgets.QPlainTextEdit(readOnly=True)
         self.config_text.setMaximumHeight(110)
         v.addWidget(self.config_text)
@@ -340,7 +571,7 @@ class Viewer(QtWidgets.QMainWindow):
         self.start_dir = os.path.dirname(path)
         remember(path)
         self.file_label.setText(f"{path}   ({len(self.raw)} nokta, {len(data)} satır)")
-        sidecar = os.path.splitext(path)[0] + "_config.json"
+        sidecar = gecmis.side_path(path, "_config.json")
         self.config_text.setPlainText(open(sidecar, encoding="utf-8").read() if os.path.exists(sidecar)
                                       else "(_config.json yok)")
         spread = {c: float(np.ptp([p[0][c] for p in self.raw])) if self.raw else 0.0 for c in fixed}
@@ -351,6 +582,8 @@ class Viewer(QtWidgets.QMainWindow):
         self.x_combo.setCurrentIndex(max(0, self.x_combo.findData(default)))
         self.x_combo.blockSignals(False)
         self.rebuild()
+        if len(data):
+            self.free.set_table(header, data, default, path)
 
     def rebuild(self):
         x_col = self.x_combo.currentData()
@@ -642,7 +875,7 @@ class HistoryPage(QtWidgets.QWidget):
                 if c == 4 and e["message"]:
                     item.setToolTip(e["message"])
                 if c == self.NOTE:
-                    item.setToolTip("Çift tıkla, yaz, Enter: ölçümün yanındaki _sonuc.json'a kaydedilir.")
+                    item.setToolTip("Çift tıkla, yaz, Enter: ölçümün _sonuc.json dosyasına kaydedilir.")
                 self.table.setItem(r, c, item)
         self.table.setSortingEnabled(True)
         self.table.blockSignals(False)

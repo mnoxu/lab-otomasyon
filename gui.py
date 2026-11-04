@@ -1558,6 +1558,9 @@ class MainWindow(QtWidgets.QMainWindow):
             sample = sweeps.safe_name(cfg.sample_name)
             name = (os.path.basename(cfg.data_file) if cfg.data_file.strip()
                     else f"{sample + '_' if sample else ''}{kind}_(tarih_saat).txt")
+            parts = sweeps.split_jobs(cfg, kind)
+            if len(parts) > 1:
+                name = f"{len(parts)} ayrı dosya ({', '.join(sweeps.job_tag(p, kind) for p in parts)})"
             adaptive = " (+ adaptive ince noktalar)" if kind == "field" and cfg.adaptive_fine_step_oe > 0 else ""
             self.preview.setText(f"<b>{n} nokta</b>{adaptive} · en az ≈ {sweeps.format_duration(sweeps.estimate_s(cfg, kind))}"
                                  f" · ~{sweeps.estimate_bytes(cfg, kind) / 1e6:.0f} MB · {name}")
@@ -2487,13 +2490,14 @@ class MainWindow(QtWidgets.QMainWindow):
         summary(label, cfg)            # tip hatalarını burada yakala
         sweeps.preflight(cfg, sweeps.KINDS[label])     # sınırlar, nokta sayısı, trace'ler, güç
         if cfg.data_file.strip():      # elle verilmiş dosya adı: diskte ve bekleyen işlerde tekil olmalı
-            path = sweeps.data_path(cfg, sweeps.KINDS[label])
-            if os.path.exists(path):
-                raise ValueError(f"Veri dosyası zaten var:\n{path}")
-            for other in self.queue:
-                if other is not ignore and other["status"] == "bekliyor" and other["cfg"].data_file.strip() \
-                        and sweeps.data_path(other["cfg"], sweeps.KINDS[other["label"]]) == path:
-                    raise ValueError(f"Bu dosya adı kuyrukta başka bir işte de var:\n{path}")
+            for part in sweeps.split_jobs(cfg, sweeps.KINDS[label]):
+                path = sweeps.data_path(part, sweeps.KINDS[label])
+                if os.path.exists(path):
+                    raise ValueError(f"Veri dosyası zaten var:\n{path}")
+                for other in self.queue:
+                    if other is not ignore and other["status"] == "bekliyor" and other["cfg"].data_file.strip() \
+                            and sweeps.data_path(other["cfg"], sweeps.KINDS[other["label"]]) == path:
+                        raise ValueError(f"Bu dosya adı kuyrukta başka bir işte de var:\n{path}")
         return {"label": label, "param": None, "cfg": cfg, "status": "bekliyor", "path": ""}
 
     def start(self):
@@ -2514,6 +2518,10 @@ class MainWindow(QtWidgets.QMainWindow):
         pending = sum(i["status"] == "bekliyor" for i in self.queue)
         queue_note = (f"\n\nℹ Kuyrukta bekleyen {pending} iş var. START sadece bu formdaki deneyi çalıştırır; "
                       "kuyruk için: Kuyruk sekmesi → ARM → ▶ KUYRUĞU BAŞLAT." if pending else "")
+        parts = sweeps.split_jobs(cfg, kind)
+        if len(parts) > 1:
+            tags = ", ".join(sweeps.job_tag(p, kind) for p in parts)
+            queue_note = f"\n\nℹ {len(parts)} ayrı ölçüm yapılacak, her biri kendi dosyasına: {tags}.{queue_note}"
         answer = QtWidgets.QMessageBox.question(
             self, "Deneyi başlat",
             f"{summary(item['label'], cfg)}\n\n{sweeps.count_points(cfg, kind)} nokta, en az ≈ "
@@ -2524,7 +2532,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         cfg.save(LAST_CONFIG)
         self.arm.setChecked(False)
-        self.run_items([item])
+        self.run_items([dict(item, cfg=part) for part in parts])
 
     def run_items(self, items):
         """İşleri sırayla koşturur; biri hata verir ya da ABORT edilirse durur."""
@@ -2582,12 +2590,13 @@ class MainWindow(QtWidgets.QMainWindow):
                     kind = sweeps.KINDS[item["label"]]
                     # otomatik ad iş başlarken verilir; devam işi yarıda kalan dosyanın sonuna ekler
                     path = cfg.resume_file or sweeps.data_path(cfg, kind)
-                    config_path = os.path.splitext(path)[0] + "_config.json"
+                    config_path = gecmis.side_path(path, "_config.json")
                     for existing in (() if cfg.resume_file else (path, config_path)):   # eski ölçüme dokunma
                         if os.path.exists(existing):
                             raise FileExistsError(f"Dosya zaten var, üzerine yazılmadı: {existing}")
                     cfg.data_file = path
                     os.makedirs(cfg.output_dir, exist_ok=True)
+                    os.makedirs(os.path.dirname(config_path) or ".", exist_ok=True)     # log da buraya yazılır
                     self.bus.item_started.emit(item, path)
                     if not cfg.resume_file:
                         cfg.save(config_path)
@@ -2633,7 +2642,23 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ------------------------------------------------------------------ kuyruk
 
+    def split_pending_axes(self):
+        """Bekleyen çok taramalı iş (Field eksenleri, Theta-Phi θ'ları): her tarama ayrı iş, ayrı dosya. Kuyruğa giren
+        her iş buradan geçer (ekleme, güncelleme, seri, plan, açılışta queue.json). Bölünmeyen iş aynı nesne kalır:
+        koşan iş onu tutuyor."""
+        queue = []
+        for item in self.queue:
+            parts = []
+            if item["status"] == "bekliyor" and item["label"] in sweeps.KINDS:
+                try:
+                    parts = sweeps.split_jobs(item["cfg"], sweeps.KINDS[item["label"]])
+                except Exception as error:      # bozuk ayar: satırda ve başlatınca zaten görünür
+                    print(f"İş bölünemedi ({item['label']}): {error}")
+            queue += [dict(item, cfg=part) for part in parts] if len(parts) > 1 else [item]
+        self.queue[:] = queue
+
     def refresh_queue(self):
+        self.split_pending_axes()
         row = self.queue_list.currentRow()
         self.queue_list.clear()
         for n, item in enumerate(self.queue, start=1):
@@ -2741,15 +2766,17 @@ class MainWindow(QtWidgets.QMainWindow):
                 for i in new_items:
                     if i["cfg"].series == name:
                         i["cfg"].series = f"{name}_{stamp}"
+        before = len(self.queue)
         self.queue.extend(new_items)
         self.refresh_queue()
-        print(f">>> Plan yüklendi: {os.path.basename(path)} → kuyruğa {len(new_items)} iş eklendi.")
+        print(f">>> Plan yüklendi: {os.path.basename(path)} → kuyruğa {len(self.queue) - before} iş eklendi.")
 
     def selected(self):
         row = self.queue_list.currentRow()
         return self.queue[row] if 0 <= row < len(self.queue) else None
 
     def queue_add(self):
+        before = len(self.queue)
         try:
             self.queue.append(self.form_item())
         except Exception as error:
@@ -2757,8 +2784,9 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self.refresh_queue()
         self.queue_list.setCurrentRow(len(self.queue) - 1)
-        QtWidgets.QMessageBox.information(self, "Kuyruğa eklendi",
-                                          f"{item_text(self.queue[-1])}\n\nKuyrukta {len(self.queue)} iş var.")
+        lines = [item_text(i) for i in self.queue[before:]]
+        added = "\n".join(lines if len(lines) <= 5 else [*lines[:3], f"… ve {len(lines) - 3} iş daha"])
+        QtWidgets.QMessageBox.information(self, "Kuyruğa eklendi", f"{added}\n\nKuyrukta {len(self.queue)} iş var.")
 
     def queue_to_form(self):
         item = self.selected()
@@ -2926,7 +2954,7 @@ class MainWindow(QtWidgets.QMainWindow):
         def update_preview():
             try:
                 params = build()
-                n = int(np.prod([len(v) for _, v in params]))
+                n = int(np.prod([len(v) for _, v in params])) * len(sweeps.split_jobs(base["cfg"], sweeps.KINDS[base["label"]]))
                 preview.setText(f"{n} iş üretilecek: " + " × ".join(f"{nice(p)}={v}" for p, v in params))
             except Exception as error:
                 preview.setText(f"⚠ {error}")
@@ -2976,9 +3004,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 QtWidgets.QMessageBox.warning(self, "Seri üret", f"{where} için:\n{error}\n\nHiçbir iş eklenmedi.")
                 return
             new_items.append({"label": base["label"], "cfg": cfg, "status": "bekliyor", "path": ""})
+        before = len(self.queue)
         self.queue.extend(new_items)
         self.refresh_queue()
-        print(f">>> Kuyruğa {len(new_items)} iş eklendi ({base['label']}, seri '{series}').")
+        print(f">>> Kuyruğa {len(self.queue) - before} iş eklendi ({base['label']}, seri '{series}').")
 
     def view_file(self, path):
         """Geçmiş sekmesinden: ölçümü Veri sekmesinde aç."""
@@ -3005,7 +3034,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return folder if os.path.isdir(folder) or not self.last_path else os.path.dirname(self.last_path)
 
     def save_result(self, item, status, message):
-        """Biten / duran her ölçümün sonucu veri dosyasının yanına (_sonuc.json): Geçmiş sekmesi bunu okur."""
+        """Biten / duran her ölçümün sonucu _kayitlar klasörüne (_sonuc.json): Geçmiş sekmesi bunu okur."""
         path = item.get("path")
         if not path or item["label"] not in sweeps.KINDS:
             return
@@ -3111,7 +3140,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.plots.clear()
         self.plots.set_traces(item["cfg"].traces)
         self.progress.setValue(0)
-        self.log_file = open(os.path.splitext(path)[0] + "_log.txt", "a", encoding="utf-8", buffering=1)
+        self.log_file = open(gecmis.side_path(path, "_log.txt"), "a", encoding="utf-8", buffering=1)
 
     def on_item_done(self, item, status, message):
         item["status"] = status

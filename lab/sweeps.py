@@ -1,6 +1,7 @@
 # Deney motorları (notebook CELL 3 + CELL 6). Her ölçüm noktasından sonra veri TXT'ye yazılır.
 # STOP event'i set edilirse bekleme döngüleri Aborted fırlatır; finally blokları mıknatısı sıfırlar, RF'yi kapatır.
 
+import copy
 import os
 import re
 import time
@@ -13,6 +14,7 @@ from .attodry import (AXIS_TO_ID, START_FUNC, HW_AXIS_MAX_OE, HW_VECTOR_MAX_OE, 
                       MAGNET_TRIP_K, FIELD_RAMP_MAX_OE_S)
 from .vna import TRACE_DEFINITIONS, TRACE_FORMAT_INFO, validate_traces
 from .analysis import find_resonance
+from .gecmis import side_path
 
 STOP = threading.Event()
 PAUSE = threading.Event()      # set: mevcut nokta bitince bekle (mıknatıs/sıcaklık yerinde kalır)
@@ -955,10 +957,59 @@ def safe_name(text):
 def data_path(cfg, kind):
     sample = safe_name(getattr(cfg, "sample_name", ""))
     series = safe_name(getattr(cfg, "series", ""))
-    tag = f"{series}-{cfg.series_index:02d}_" if series else ""     # YIG_seri1-03_field_tarih.txt
-    auto = f"{sample + '_' if sample else ''}{tag}{kind}_{datetime.now():%Y%m%d_%H%M%S}.txt"
+    tag = f"{series}-{cfg.series_index:02d}_" if series else ""     # YIG_seri1-03_field_Z_tarih.txt
+    job = job_tag(cfg, kind)
+    what = f"{kind}_{job}" if job else kind
+    auto = f"{sample + '_' if sample else ''}{tag}{what}_{datetime.now():%Y%m%d_%H%M%S}.txt"
     name = cfg.data_file.strip() or auto
     return name if os.path.isabs(name) else os.path.join(cfg.output_dir, name)
+
+
+def used_axes(cfg):
+    """Field'de gerçekten taranacak eksenler, ölçüm sırasıyla."""
+    return [a for a in cfg.axis_order if build_points(cfg.field_segments_oe.get(a, []))]
+
+
+def job_tag(cfg, kind):
+    """Dosya adındaki ayırt edici: Field'de eksen (Z), Theta-Phi'de θ (th30). Tek taramaya inmemiş işte boş."""
+    if kind == "field":
+        axes = used_axes(cfg)
+        return axes[0] if len(axes) == 1 else ""
+    if kind == "theta_phi":
+        thetas = build_points([(cfg.theta_start_deg, cfg.theta_stop_deg, cfg.theta_step_deg)])
+        phis = build_points([(cfg.phi_start_deg, cfg.phi_stop_deg, cfg.phi_step_deg)])
+        return f"th{thetas[0]:g}" if len(thetas) == 1 and len(phis) > 1 else ""
+    return ""
+
+
+def split_jobs(cfg, kind):
+    """Bir dosyaya birden çok tarama yazacak işi böler: Field'de eksen başına, Theta-Phi'de θ başına ayrı iş ve
+    ayrı dosya. Devam işi bölünmez (yarım dosya, tek dosyaya yazılmış eski bir ölçümdür). Seride her parça kendi
+    serisi olur. Alan, işler arasında "Bitince alanı sıfırla" ayarına göre davranır (Field her zaman sıfırlar)."""
+    variants = []
+    if kind == "field" and not cfg.resume_file:
+        variants = [{"axis_order": [axis],
+                     "field_segments_oe": {a: list(cfg.field_segments_oe.get(a, [])) if a == axis else [] for a in "XYZ"}}
+                    for axis in used_axes(cfg)]
+    elif kind == "theta_phi" and not cfg.resume_file:
+        if len(build_points([(cfg.phi_start_deg, cfg.phi_stop_deg, cfg.phi_step_deg)])) > 1:
+            variants = [{"theta_start_deg": theta, "theta_stop_deg": theta}
+                        for theta in build_points([(cfg.theta_start_deg, cfg.theta_stop_deg, cfg.theta_step_deg)])]
+    if len(variants) < 2:
+        return [cfg]
+    parts = []
+    for variant in variants:
+        part = copy.deepcopy(cfg)
+        for name, value in variant.items():
+            setattr(part, name, value)
+        tag = job_tag(part, kind)
+        if cfg.data_file.strip():
+            stem, ext = os.path.splitext(cfg.data_file)
+            part.data_file = f"{stem}_{tag}{ext or '.txt'}"
+        if cfg.series:
+            part.series = f"{cfg.series}_{tag}"
+        parts.append(part)
+    return parts
 
 
 # ------------------------------------------------------------------
@@ -1119,7 +1170,7 @@ def run(kind, cfg, atto, vna, on_point=None, on_step=None):
             exp.skip = check_resume(cfg, kind)
         exp.step("Hazırlık", "VNA trace'leri kuruluyor" if cfg.selected_traces else "VNA trace'leri okunuyor")
         vna.discover(cfg)              # tablo kolonları için trace'ler motorlardan önce bilinmeli
-        config_path = os.path.splitext(path)[0] + "_config.json"
+        config_path = side_path(path, "_config.json")
         if os.path.exists(config_path) and not cfg.resume_file:   # GUI yazdı: trace'ler de girsin (devamda eskisi kalır)
             cfg.save(config_path)
         getattr(exp, kind)(path)
