@@ -53,9 +53,20 @@ NOTE_MAX = 50               # ponytail: başlık satırı uzunluğu; ekranda kes
 
 
 def ascii_text(text):
-    """VNA ekranı Türkçe harf göstermeyebilir: ş->s, ı->i ... ; tırnaklar SCPI dizesini bozmasın."""
+    """VNA ekranı Türkçe harf göstermeyebilir: ş->s, ı->i ... ; tırnaklar ve kontrol karakterleri SCPI dizesini bozmasın."""
     table = str.maketrans("çğıöşüÇĞİÖŞÜ\"'", "cgiosuCGIOSU  ")
-    return text.translate(table).encode("ascii", "replace").decode()
+    text = "".join(ch if ch.isprintable() else " " for ch in text.translate(table))
+    return text.encode("ascii", "replace").decode()
+
+
+def scpi_string(text, what="SCPI metni"):
+    """Tırnak içinde SCPI komutuna girecek metin (state dosyası, cihazdan okunan trace adı). Tırnak, noktalı virgül,
+    satır sonu ve ASCII dışı karakter ek komut oluşturabilir ya da komutu bozabilir: komut gönderilmeden reddedilir."""
+    text = str(text)
+    bad = sorted({ch for ch in text if ch in "'\";" or not " " <= ch <= "~"})
+    if bad or not text.strip():
+        raise ValueError(f"{what} geçersiz: {text!r}" + (f" (kullanılamayan karakter: {bad})" if bad else " (boş)"))
+    return text
 
 
 def note_text(owner, what):
@@ -228,6 +239,17 @@ class Vna:
             return actual
         return None
 
+    def rf_off(self, timeout_ms=10000):
+        """Güvenli kapanış için RF OFF + doğrulama, kısa zaman aşımıyla: VNA ağdan düştüyse sonraki kapanış adımları
+        (alan sıfırlama) dakikalarca beklemesin. Doğrulanamazsa hata."""
+        with self.lock:
+            old = self.res.timeout
+            self.res.timeout = min(old, timeout_ms) if old else timeout_ms
+            try:
+                return self.set_rf(False)
+            finally:
+                self.res.timeout = old
+
     def verify_format(self, expected, context=""):
         raw = self.query(f"CALC{CHANNEL}:FORM?")
         actual, expected = normalize_format(raw), normalize_format(expected)
@@ -251,7 +273,7 @@ class Vna:
         1-4. trace pencere 1'e, 5-8. pencere 2'ye (E8364B tek pencerede fazlasını reddedebiliyor)."""
         validate_traces(selected)
         for name in self.catalog():
-            self.write(f"CALC{CHANNEL}:PAR:DEL '{name}'")
+            self.write(f"CALC{CHANNEL}:PAR:DEL '{scpi_string(name, 'VNA trace adı')}'")
             self.opc()
         if self.catalog():
             raise RuntimeError("VNA'daki eski trace'ler silinemedi (CH1 kataloğu boşalmadı).")
@@ -283,8 +305,13 @@ class Vna:
         S-parametresi ve formatı VNA'dan alınır; dosya/grafik adı CH1_<S>_<FORMAT>. cfg.traces bununla
         doldurulur ve döndürülür."""
         if cfg.use_state_recall:
-            print("Recalling VNA state:", cfg.state_file)
-            self.write(f"MMEM:LOAD '{cfg.state_file}'")
+            state_file = scpi_string(cfg.state_file, "VNA state dosyası")
+            print("Recalling VNA state:", state_file)
+            self.write(f"MMEM:LOAD '{state_file}'")
+            self.opc()
+            # State dosyası RF'yi ve sürekli taramayı açmış olabilir: ayarlar doğrulanana kadar kapalı kalsınlar
+            self.set_rf(False)
+            self.write(f"INIT{CHANNEL}:CONT OFF")
             self.opc()
         if cfg.selected_traces:
             print("Seçilen trace'ler kuruluyor:", ", ".join(cfg.selected_traces))
@@ -297,7 +324,7 @@ class Vna:
             if parameter not in ("S11", "S21", "S12", "S22"):
                 raise RuntimeError(f"VNA'daki '{actual}' trace'i {parameter} ölçüyor; sadece S11/S21/S12/S22 "
                                    "destekleniyor. VNA'dan kaldır ya da S-parametresine çevir.")
-            self.write(f"CALC{CHANNEL}:PAR:SEL '{actual}'")
+            self.write(f"CALC{CHANNEL}:PAR:SEL '{scpi_string(actual, 'VNA trace adı')}'")
             self.opc()
             fmt = normalize_format(self.query(f"CALC{CHANNEL}:FORM?"))
             if fmt not in TRACE_FORMAT_INFO:
@@ -318,7 +345,8 @@ class Vna:
         return cfg.traces
 
     def setup(self, cfg, power_dbm=None):
-        """Sweep ayarlarını yazar ve doğrular, RF'yi açar. Trace'lere dokunmaz (discover okur)."""
+        """Sweep ayarlarını RF KAPALIYKEN yazar, okuyup doğrular; RF ancak hepsi doğruysa açılır. Trace'lere dokunmaz
+        (discover okur)."""
         power_dbm = cfg.rf_power_dbm if power_dbm is None else float(power_dbm)
         if power_dbm > cfg.max_source_power_dbm + 1e-12:
             raise RuntimeError(f"RF power {power_dbm:g} dBm exceeds software limit {cfg.max_source_power_dbm:g} dBm.")
@@ -334,6 +362,8 @@ class Vna:
             self.discover(cfg)
         traces = list(cfg.traces)
 
+        self.set_rf(False)
+        self.write(f"INIT{CHANNEL}:CONT OFF")
         self.write(f"SENS{CHANNEL}:SWE:TYPE LIN")
         self.write(f"SENS{CHANNEL}:FREQ:CENT {cfg.center_ghz * 1e9}")
         self.write(f"SENS{CHANNEL}:FREQ:SPAN {cfg.span_ghz * 1e9}")
@@ -357,9 +387,7 @@ class Vna:
             print("Receiver attenuation unavailable:", error)
             self.write("*CLS")
 
-        self.set_rf(True)
-        self.error_check("RF output ON")
-
+        self.error_check("settings")
         q = lambda cmd: float(self.query(f"{cmd}?"))
         actual = {
             "center_hz": q(f"SENS{CHANNEL}:FREQ:CENT"),
@@ -370,7 +398,6 @@ class Vna:
             "ifbw_hz": q(f"SENS{CHANNEL}:BAND"),
             "power_dbm": q(f"SOUR{CHANNEL}:POW"),
             "averaging": bool(int(q(f"SENS{CHANNEL}:AVER"))),
-            "rf_output_on": self.rf_state(),
         }
         checks = {
             "CENTER": np.isclose(actual["center_hz"], cfg.center_ghz * 1e9),
@@ -378,13 +405,13 @@ class Vna:
             "POINTS": actual["points"] == cfg.points,
             "IFBW": np.isclose(actual["ifbw_hz"], cfg.ifbw_hz),
             "POWER": np.isclose(actual["power_dbm"], power_dbm),
+            "POWER_LIMIT": actual["power_dbm"] <= cfg.max_source_power_dbm + 1e-12,
             "AVERAGING": actual["averaging"] == bool(cfg.averaging_on),
-            "RF_OUTPUT": actual["rf_output_on"] is True,
         }
         for key, ok in checks.items():
             print(f"{key:10s}: {'OK' if ok else 'MISMATCH'}")
         if not all(checks.values()):
-            raise RuntimeError("One or more VNA settings do not match.")
+            raise RuntimeError("One or more VNA settings do not match; RF was not turned on.")
 
         self.write("TRIG:SOUR MAN")
         self.write(f"INIT{CHANNEL}:CONT OFF")
@@ -392,9 +419,13 @@ class Vna:
             self.write(f"SENS{CHANNEL}:AVER:CLE")
         self.write("FORM:DATA ASC")
         self.opc()
-        if not self.rf_state():
-            raise RuntimeError("RF output turned OFF during VNA setup.")
         self.error_check("final setup")
+
+        self.set_rf(True)
+        self.error_check("RF output ON")
+        actual["rf_output_on"] = self.rf_state()
+        if not actual["rf_output_on"]:
+            raise RuntimeError("RF output turned OFF during VNA setup.")
 
         if self.note:
             self.write_note(self.note)     # kurulum pencereleri yeniden açtı: not görünür kalsın
@@ -444,6 +475,11 @@ class Vna:
                    else "Ön panelden ya da başka bir programdan (LabVIEW, notebook) müdahale olabilir.")
             raise RuntimeError("VNA ayarı deney sırasında değişmiş! " + "; ".join(changed)
                                + f". {who} Ölçüm kaydedilmedi.")
+        catalog = self.catalog()       # trace adı ve format aynı kalıp S-parametresi değişirse veri yanlış etiketlenirdi
+        wrong = [f"{name}: VNA'daki '{self.trace_map[name]}' {catalog.get(self.trace_map[name], 'yok')} ölçüyor"
+                 for name in self.traces if catalog.get(self.trace_map[name]) != TRACE_DEFINITIONS[name][0]]
+        if wrong:
+            raise RuntimeError("VNA trace'leri deney sırasında değişmiş! " + "; ".join(wrong) + ". Ölçüm kaydedilmedi.")
 
     def measure(self):
         """Tek sweep tetikler; (frekans_hz, {trace: dizi | {'real','imag'}}) döndürür."""

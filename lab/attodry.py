@@ -36,8 +36,11 @@ class AttoDRY:
         self.setpoint_t = {}       # magnet_id -> (HSetPoint [T], zaman)
         self._lock = threading.Lock()
         self._status_evt = threading.Event()
-        self._reply = {}
+        self._reply = {}           # (tür, arayüz, ad) -> (geliş sırası, sonuç)
+        self._reply_count = 0      # gelen cevap sayacı: "istekten sonra geldi mi" saatle sorulmaz (Windows'ta ~15 ms adım)
         self._reply_evt = threading.Event()
+        self._late = {}            # zaman aşımına uğramış istekler: (tür, arayüz, ad) -> (sayı, son geçerlilik)
+        self._command_lock = threading.RLock()     # get / set / execute birer birer (bkz. _request)
         self.sio = socketio.Client(reconnection=True, reconnection_attempts=0, request_timeout=10)
         self._wire()
 
@@ -51,31 +54,37 @@ class AttoDRY:
                     self.status_time = time.monotonic()     # GUI 'veri bayat' alarmı için
                 self._status_evt.set()
 
-        def _store(kind, data):
-            if not isinstance(data, dict):
+        self.sio.on("$remote_result", lambda d, *a: self._on_reply("get", d))
+        self.sio.on("$remote_get_result", lambda d, *a: self._on_reply("get", d))
+        self.sio.on("$remote_set_result", lambda d, *a: self._on_reply("set", d))
+        self.sio.on("$remote_execute_result", lambda d, *a: self._on_reply("exec", d))
+
+    def _on_reply(self, kind, data):
+        if not isinstance(data, dict):
+            return
+        # Mıknatıs $remote_init cevabı: prop/param üst seviyede gelir (eski magnet_reply).
+        # Notebook'ta magnet_reply bu event'lerde _store'un yerine geçiyordu; burada ikisi birlikte.
+        prop, param = data.get("prop"), data.get("param") or []
+        if prop in ("H", "HSetPoint") and param:
+            value = (data.get("result") or {}).get("value")
+            if value is not None:
+                target = self.field_t if prop == "H" else self.setpoint_t
+                with self._lock:
+                    target[param[0]] = (float(value), time.monotonic())
+
+        result = data.get("result") or {}
+        key = (kind, result.get("interface"), result.get("prop") or result.get("func"))
+        now = time.monotonic()
+        with self._lock:
+            if result.get("prop") is not None:
+                self.props[(result.get("interface"), result.get("prop"))] = result.get("value")
+            count, until = self._late.get(key, (0, 0.0))
+            if count and now < until:          # zaman aşımına uğramış eski isteğin geç gelen cevabı
+                self._late[key] = (count - 1, until)
                 return
-            # Mıknatıs $remote_init cevabı: prop/param üst seviyede gelir (eski magnet_reply).
-            # Notebook'ta magnet_reply bu event'lerde _store'un yerine geçiyordu; burada ikisi birlikte.
-            prop, param = data.get("prop"), data.get("param") or []
-            if prop in ("H", "HSetPoint") and param:
-                value = (data.get("result") or {}).get("value")
-                if value is not None:
-                    target = self.field_t if prop == "H" else self.setpoint_t
-                    with self._lock:
-                        target[param[0]] = (float(value), time.monotonic())
-
-            result = data.get("result") or {}
-            key = result.get("prop") or result.get("func")
-            with self._lock:
-                self._reply[(kind, key)] = result
-                if result.get("prop") is not None:
-                    self.props[(result.get("interface"), result.get("prop"))] = result.get("value")
-            self._reply_evt.set()
-
-        self.sio.on("$remote_result", lambda d, *a: _store("get", d))
-        self.sio.on("$remote_get_result", lambda d, *a: _store("get", d))
-        self.sio.on("$remote_set_result", lambda d, *a: _store("set", d))
-        self.sio.on("$remote_execute_result", lambda d, *a: _store("exec", d))
+            self._reply_count += 1
+            self._reply[key] = (self._reply_count, result)
+        self._reply_evt.set()
 
     @property
     def connected(self):
@@ -149,21 +158,41 @@ class AttoDRY:
 
     # ---------------- get / set / execute ----------------
 
-    def _await(self, kind, key, timeout=10):
+    LATE_REPLY_S = 30.0        # zaman aşımına uğramış isteğin cevabı bu süre içinde gelirse yeni isteğe sayılmaz
+
+    def _request(self, kind, event, payload, iface, name, timeout):
+        """İstek gönderip cevabını bekler. Protokolde istek kimliği yok, cevap sadece tür + arayüz + ad taşıyor. Bu yüzden:
+        istekler birer birer gider; gönderimden önce gelmiş cevap sayılmaz; zaman aşımına uğramış isteğin geç gelen
+        cevabı sonraki aynı isteğe sayılmaz (cevap hiç gelmezse LATE_REPLY_S sonra bu kayıt düşer)."""
+        keys = ((kind, iface, name), (kind, None, name))       # arayüz yazmayan cevap da kabul edilir, başka arayüzünki edilmez
+        with self._command_lock:
+            with self._lock:
+                sent = self._reply_count
+            self.sio.emit(event, payload)
+            result = self._await(keys, sent, timeout)
+            if result is None:
+                with self._lock:
+                    count, until = self._late.get(keys[0], (0, 0.0))
+                    count = count if time.monotonic() < until else 0
+                    self._late[keys[0]] = (count + 1, time.monotonic() + self.LATE_REPLY_S)
+            return result
+
+    def _await(self, keys, sent, timeout=10):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             with self._lock:
-                result = self._reply.pop((kind, key), None)
-            if result is not None:
-                return result
-            self._reply_evt.wait(0.4)
+                for key in keys:
+                    reply = self._reply.get(key)
+                    if reply is not None and reply[0] > sent:
+                        del self._reply[key]
+                        return reply[1]
+            self._reply_evt.wait(0.1)
             self._reply_evt.clear()
         return None
 
     def get(self, prop, iface=None, timeout=8):
         iface = iface or self.iface
-        self.sio.emit("$remote_get", {"interface": iface, "prop": prop, "param": []})
-        result = self._await("get", prop, timeout)
+        result = self._request("get", "$remote_get", {"interface": iface, "prop": prop, "param": []}, iface, prop, timeout)
         return None if result is None else result.get("value")
 
     def _verify_status(self, key, expected, timeout=20.0, tol=0.001):
@@ -182,8 +211,8 @@ class AttoDRY:
     def set(self, prop, value, iface=None, reply_timeout=6.0, verify_key=None,
             verify_value=None, verify_timeout=20.0, verify_tol=0.001):
         iface = iface or self.iface
-        self.sio.emit("$remote_set", {"interface": iface, "prop": prop, "param": [value]})
-        result = self._await("set", prop, reply_timeout)
+        result = self._request("set", "$remote_set", {"interface": iface, "prop": prop, "param": [value]}, iface, prop,
+                               reply_timeout)
         if result is not None:
             if result.get("errorMsg"):
                 raise RuntimeError(f"{iface}.{prop} error: {result.get('errorMsg')} | {result.get('errorRecommendation')}")
@@ -197,8 +226,8 @@ class AttoDRY:
 
     def execute(self, func, param=None, iface=None, timeout=15, strict=True):
         iface = iface or self.iface
-        self.sio.emit("$remote_execute", {"interface": iface, "func": func, "param": param or []})
-        result = self._await("exec", func, timeout)
+        result = self._request("exec", "$remote_execute", {"interface": iface, "func": func, "param": param or []}, iface,
+                               func, timeout)
         if result is None:
             if strict:
                 raise TimeoutError(f"$remote_execute {iface}.{func} timed out.")
@@ -235,8 +264,7 @@ class AttoDRY:
 
     def request_vti(self):
         """Bloklamayan VTI isteği (GUI için); cevap self.props'a düşer, cached_vti() okur.
-        ponytail: bu cevap _reply'de de kalır; motorun read_vti()'si en fazla ~2 s (GUI poll periyodu)
-        eski bir değeri alabilir. Önemli olursa _await'e istek zamanı kontrolü eklenir."""
+        Motorun read_vti()'si isteğinden önce gelen cevabı saymaz (bkz. _request)."""
         try:
             self.sio.emit("$remote_get", {"interface": "vti", "prop": "Temperature_vti", "param": []})
         except Exception:
@@ -276,6 +304,17 @@ class AttoDRY:
                 self.sio.emit("$remote_init", {"interface": "magnet", "props": ["H", "HSetPoint"], "param": [magnet_id]})
         except Exception:
             pass
+
+    def read_targets_oe(self, timeout=3.0):
+        """Mıknatıstaki güncel alan hedefleri (Oe): sadece bu istekten SONRA gelen cevaplar. Gelmeyen eksen None."""
+        start = time.monotonic()
+        self.request_fields()
+        while True:
+            with self._lock:
+                replies = {axis: self.setpoint_t.get(i, (None, 0.0)) for axis, i in AXIS_TO_ID.items()}
+            if all(stamp >= start for _, stamp in replies.values()) or time.monotonic() > start + timeout:
+                return {axis: value * OE_PER_T if stamp >= start else None for axis, (value, stamp) in replies.items()}
+            time.sleep(0.05)
 
     def set_field_oe(self, axis, target_oe, log=True):
         target_t = float(target_oe) / OE_PER_T

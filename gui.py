@@ -1051,6 +1051,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.queue = []            # [{"label", "cfg", "status", "path"}]
         self.current = None        # çalışan iş
         self.active_items = []
+        self.unsafe = False        # güvenli kapanış doğrulanamadı: kurtarma işareti silinmez
         self.alarms = set()        # aktif alarm metinleri
         self.alarm_muted = False
         self.alarm_cfg = Config()  # alarm limitleri: formdaki son geçerli ayar
@@ -2254,9 +2255,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def manual_temperature(self):
         try:
-            target = float(self.m_temp.text().replace(",", "."))
-            if not 0 < target < 400:
-                raise ValueError("0–400 K aralığında olmalı")
+            target = sweeps.check_temperature(self.m_temp.text().replace(",", "."))
         except ValueError as error:
             QtWidgets.QMessageBox.warning(self, "Sıcaklık", f"Geçersiz hedef: {error}")
             return
@@ -2272,6 +2271,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
 
         def fn(cfg):
+            exp = sweeps.Experiment(cfg, self.atto, self.vna)
+            exp.checked_status()       # cihaz hatası, quench, mıknatıs sıcaklığı: deneylerle aynı denetim
             self.atto.write_setpoint(target)
             self.atto.execute(START_FUNC, strict=False)
 
@@ -2287,7 +2288,7 @@ class MainWindow(QtWidgets.QMainWindow):
         total = float(np.sqrt(sum(v * v for v in target.values())))
         try:
             cfg = self.get_config()
-            sweeps.check_limits(cfg)
+            sweeps.check_config(cfg)
             sweeps.check_target(cfg, tuple(target[a] for a in "XYZ"))     # deneylerle aynı kurallar
         except ValueError as error:
             QtWidgets.QMessageBox.warning(self, "Alan", f"Bu alan gönderilemez:\n{error}")
@@ -2302,7 +2303,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         def fn(cfg):
             exp = sweeps.Experiment(cfg, self.atto, self.vna)
-            sweeps.check_limits(cfg)
+            sweeps.check_config(cfg)
             sweeps.check_target(cfg, tuple(target[a] for a in "XYZ"))     # göndermeden önce hedefin tamamı
             for axis in "XYZ":
                 self.atto.start_field_control(axis)
@@ -2540,6 +2541,7 @@ class MainWindow(QtWidgets.QMainWindow):
         sweeps.STOP.clear()
         self.btn_pause.setChecked(False)
         self.active_items = items
+        self.unsafe = False
 
         owner = self.vna_owner()
         what = items[0]["label"] if len(items) == 1 else f"Kuyruk {len(items)} is"
@@ -2612,6 +2614,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                    "Mıknatıs sıfırlama ve RF OFF denendi; log'u kontrol et.")
                 except Exception as error:
                     traceback.print_exc()
+                    self.unsafe = isinstance(error, sweeps.SafeStateError)
                     self.bus.item_done.emit(item, "hata", str(error))
                     return False, f"{item['label']} hata verdi ({done}/{len(items)} iş bitti), kuyruk durdu:\n{error}"
             return True, f"Bitti ✅ ({done} iş)\n" + "\n".join(paths)
@@ -2621,6 +2624,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 job()
             except BaseException as error:      # ne olursa olsun GUI 'çalışıyor' durumunda kalmasın
                 traceback.print_exc()
+                self.unsafe = True              # kapanışın çalıştığını bilmiyoruz
                 self.bus.done.emit(False, f"Beklenmeyen hata: {error}")
 
         keep_awake(True)
@@ -3195,8 +3199,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.set_job("Boşta")
         manual, self.manual_job = self.manual_job, False
         self.progress.setRange(0, max(1, self.progress.maximum()))
-        if not manual:               # deney bitti (normal / hata / ABORT): güvenli kapanış çalıştı
-            try:
+        if not manual and not self.unsafe:     # deney bitti ve güvenli kapanış doğrulandı; yoksa işaret kalır:
+            try:                               # sonraki açılışta güvenli kapanış önerilir
                 os.remove(RUN_MARKER)
             except OSError:
                 pass
@@ -3349,12 +3353,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def recover(self):
         def fn(cfg):
             exp = sweeps.Experiment(cfg, self.atto, self.vna)
-            self.vna.set_rf(False)
+            problems = exp.shutdown("kurtarma", finished=False, force_zero=True)     # önce RF OFF, biri diğerini engellemez
+            if problems:
+                raise sweeps.SafeStateError("; ".join(problems))
             self.bus.rf.emit(False)
-            exp.zero_all()
             actual = exp.read_xyz()
             if any(abs(b) > max(10 * cfg.field_tol_oe, 5.0) for b in actual):
-                raise RuntimeError(f"Alan sıfıra inmedi: {actual} Oe")
+                raise sweeps.SafeStateError(f"Alan sıfıra inmedi: {actual} Oe")
 
         self.recovering = True
         self.manual("Güvenli kapanış (önceki oturum)", fn)

@@ -318,7 +318,8 @@ HELP = {
                      "negatif ver. Yön theta/phi ile verilir.",
     "theta_deg": "Polar açı: +Z ekseninden ölçülür (0 = +Z, 90 = XY düzlemi).",
     "phi_deg": "Azimut açısı: XY düzleminde +X ekseninden +Y'ye doğru ölçülür.",
-    "return_field_to_zero": "Açıksa deney bitince / durunca bütün eksenler 0 Oe'ye indirilir.",
+    "return_field_to_zero": "Açıksa deney normal bitince bütün eksenler 0 Oe'ye indirilir; kapalıysa alan son hedefte kalır. "
+                            "Hata ve ABORT'ta bu ayardan bağımsız olarak alan her zaman sıfırlanır.",
     # Theta-Phi
     "tp_b_oe": "Theta-Phi taramasında sabit tutulan |B|.",
     "theta_start_deg": "Theta taramasının başlangıcı (0–180). Theta dış döngüdür.",
@@ -386,6 +387,20 @@ UNITS = {
     "alarm_stale_s": ("s", 5, 3600, 0, 5), "housekeeping_period_s": ("s", 1, 3600, 0, 5),
     "telegram_report_h": ("h", 0, 48, 1, 0.5),
 }
+
+
+def check_values(cfg):
+    """Sayısal ayarların izinli aralıkları: UNITS tablosu (form da aynısını kullanır) + sınır alanları. Form dışından gelen
+    ayarlar (JSON, plan, kuyruk, doğrudan Config) da buradan geçer. Tipler check_types'ta. Hata: ValueError."""
+    for name, (unit, low, high, *_) in UNITS.items():
+        value = getattr(cfg, name)
+        if not low <= value <= high:
+            raise ValueError(f"'{label(name)}' ({name}) = {value:g} {unit}: {low:g} ile {high:g} arasında olmalı.")
+    for name in ("magnet_temp_max_k", "magnet_temp_max_rise_k", "total_field_limit_oe", "alarm_sample_max_k",
+                 "alarm_magnet_max_k", "alarm_vti_max_k"):
+        value = getattr(cfg, name)
+        if value is not None and value < 0:
+            raise ValueError(f"'{label(name)}' ({name}) = {value:g}: negatif olamaz (kontrol yoksa boş bırak).")
 
 
 def check_types(cfg):

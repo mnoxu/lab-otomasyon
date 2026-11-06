@@ -40,7 +40,7 @@ def run_checks(cfg, atto, vna):
         limit = cfg.magnet_temp_max_k
         text = (f"{value:.3f} K (sınır {limit if limit is not None else '-'} K, acil durdurma {MAGNET_TRIP_K:g} K, "
                 f"quench {QUENCH_K:g} K)")
-        if value > MAGNET_TRIP_K:
+        if not np.isfinite(value) or value > MAGNET_TRIP_K:
             return "bad", text
         if limit is not None and value > limit:
             return "warn", text
@@ -70,7 +70,8 @@ def run_checks(cfg, atto, vna):
     if status:
         check("attoDRY hata kodu", error_code)
         check("Quench", quench)
-        check("Sample sıcaklığı", lambda: ("ok", f"{float(status['SampleTemperature']):.3f} K"))
+        check("Sample sıcaklığı", lambda: ("ok" if np.isfinite(float(status["SampleTemperature"])) else "bad",
+                                           f"{float(status['SampleTemperature']):.3f} K"))
         check("Mıknatıs sıcaklığı", magnet_temp)
     check("VTI sıcaklığı", vti)
     check("Mıknatıs alanı", fields)

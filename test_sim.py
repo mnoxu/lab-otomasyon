@@ -4,6 +4,7 @@
 import os
 import tempfile
 import threading
+import time
 
 import numpy as np
 
@@ -334,7 +335,7 @@ def test_resume(tmp):
     half = os.path.join(folder, "yarim.txt")
     with open(half, "w", encoding="utf-8", newline="") as f:          # 4/6 nokta yazılmışken koptu
         f.write("\n".join(full[:1 + 4 * n]) + "\n")
-    assert sweeps.done_points(half) == 4
+    assert sweeps.done_points(half, n) == 4
     cfg, atto, vna = make(folder, resume_file=half, **kw)
     seen = []
     sweeps.run("field", cfg, atto, vna, on_point=seen.append)
@@ -345,11 +346,11 @@ def test_resume(tmp):
     bz = [round(float(out[1 + k * n].split()[5])) for k in range(6)]
     assert bz == [0, 10, 20, 0, 0, 0] and bx == [0, 0, 0, 0, 10, 20], (bz, bx)
     assert all(abs(h) < 1.5 for h in atto.H.values()) and not vna.rf_state()
-    assert sweeps.done_points(half) == 6
+    assert sweeps.done_points(half, n) == 6
     raises(sweeps.check_resume, cfg, "field", text="devam edilecek nokta yok")
     with open(half, "a", encoding="utf-8") as f:                       # yarım yazılmış son nokta
         f.write(full[1] + "\n")
-    raises(sweeps.done_points, half, text="yarım")
+    raises(sweeps.done_points, half, n, text="yarım")
     raises(sweeps.check_resume, Config(**{**kw, "resume_file": half, "adaptive_fine_step_oe": 5}), "field",
            text="Adaptive")
     cfg, atto, vna = make(folder, resume_file=os.path.join(folder, "yok.txt"), **kw)
@@ -574,6 +575,611 @@ def test_ramp(tmp):
     print("OK field ramp")
 
 
+FIELD_KW = dict(temperature_mode="CHECK_ONLY", field_segments_oe={"X": [], "Y": [], "Z": [(0, 10, 10)]})
+
+
+def events_of(atto, vna):
+    """Cihaza giden yazma komutları ve alan komutları, sırayla."""
+    log, write, send = [], vna.res.write, atto.set_field_oe
+    vna.res.write = lambda cmd: (log.append(cmd), write(cmd))[1]
+    atto.set_field_oe = lambda axis, v, log_it=True, **k: (log.append(f"FIELD {axis} {v}"), send(axis, v, log=False))[1]
+    return log
+
+
+def hot_when(atto, event, **values):
+    """event set olunca attoDRY durumunda verilen alanlar bu değerleri alır."""
+    real = atto.snap
+    atto.snap = lambda *a, **k: {**real(*a, **k), **(values if event.is_set() else {})}
+
+
+def test_rf_off_failure(tmp):
+    """F02: RF OFF komutu ya da doğrulaması başarısızsa iş başarılı dönmez; alan yine sıfırlanır."""
+    for mode in ("komut", "readback"):
+        cfg, atto, vna = make(tmp, data_file=f"rf_{mode}.txt", **FIELD_KW)
+        armed, write, query = [], vna.res.write, vna.res.query
+
+        def bad_write(cmd, write=write, mode=mode, armed=armed):
+            if armed and mode == "komut" and cmd.upper() == "OUTP OFF":
+                raise OSError("VISA timeout")
+            write(cmd)
+
+        def bad_query(cmd, query=query, mode=mode, armed=armed):
+            return "1" if armed and mode == "readback" and cmd.strip().upper() == "OUTP?" else query(cmd)
+
+        vna.res.write, vna.res.query = bad_write, bad_query
+        try:
+            sweeps.run("field", cfg, atto, vna, on_point=lambda p: armed.append(1))
+            raise AssertionError(f"{mode}: RF açık kaldı ama run başarılı döndü")
+        except sweeps.SafeStateError as error:
+            assert "RF OFF" in str(error) and "DOĞRULANAMADI" in str(error), error
+        assert all(abs(h) < 1.5 for h in atto.H.values()), f"{mode}: RF hatası alan sıfırlamayı engelledi"
+    # alan sıfırı doğrulanamazsa da başarılı dönmez (RF yine kapanır)
+    cfg, atto, vna = make(tmp, data_file="sifir.txt", field_timeout_s=1, **FIELD_KW)
+    armed, read = [], atto.read_field_oe
+    atto.read_field_oe = lambda axis, timeout=3.0: 30.0 if armed and axis == "Z" else read(axis, timeout)
+    try:
+        sweeps.run("field", cfg, atto, vna, on_point=lambda p: armed.append(1))
+        raise AssertionError("alan inmedi ama run başarılı döndü")
+    except sweeps.SafeStateError as error:
+        assert "Z zero verification" in str(error), error
+    assert not vna.rf_state()
+    print("OK F02 RF OFF / alan doğrulanamazsa iş başarısız")
+
+
+def test_guard_everywhere(tmp):
+    """F03: mıknatıs koruması uzun rampada, beklemede, duraklamada, Power ve Temperature'da çalışır; tepki süresi sınırlı."""
+    from lab.attodry import MAGNET_TRIP_K
+    hot_value = {"MagnetTemperature": MAGNET_TRIP_K + 1}
+    period, step = sweeps.GUARD_PERIOD_S, sweeps.RAMP_STEP_S
+    sweeps.GUARD_PERIOD_S, sweeps.RAMP_STEP_S = 0.05, 0.01
+    limit = 0.05 + 0.5 + 0.3       # periyot + bekleme dilimi + zamanlama payı
+    try:
+        # Rampanın ortası: 40 Oe/s x 0.01 s = 0.4 Oe/adım, 2000 Oe = 5000 adım; rampa bitmeden durmalı
+        cfg, atto, vna = make(tmp)
+        hot = threading.Event()
+        hot_when(atto, hot, **hot_value)
+        sent = events_of(atto, vna)
+        exp = sweeps.Experiment(cfg, atto, vna)
+        threading.Timer(0.2, hot.set).start()
+        try:
+            exp.set_xyz((0, 0, 2000.0))
+            raise AssertionError("rampa aşırı sıcaklıkta durmadı")
+        except RuntimeError as error:
+            assert "son emniyet" in str(error), error
+        done = time.monotonic()
+        assert exp.current_targets()["Z"] < 2000, "rampa tamamlanmış"
+        count = len(sent)
+        assert time.monotonic() - done < 0.1 and len(sent) == count     # ihlalden sonra yeni komut yok
+
+        def reacts(name, make_call):
+            """hot sonrası limit içinde hata; çağrı 60 s sürecek bir bekleme."""
+            cfg, atto, vna = make(tmp, temp_poll_s=60, field_poll_s=60, temp_thermal_lag_s=60)
+            hot = threading.Event()
+            hot_when(atto, hot, **hot_value)
+            exp = sweeps.Experiment(cfg, atto, vna)
+            threading.Timer(0.2, hot.set).start()
+            start = time.monotonic()
+            try:
+                make_call(exp)
+                raise AssertionError(f"{name}: koruma çalışmadı")
+            except RuntimeError as error:
+                assert "son emniyet" in str(error), (name, error)
+            took = time.monotonic() - start - 0.2
+            assert took < limit, f"{name}: tepki {took:.2f} s, üst sınır {limit:.2f} s"
+
+        reacts("bekleme", lambda e: e.settle(60))
+        reacts("sıcaklık bekleme", lambda e: e.goto_temperature(100))
+        sweeps.PAUSE.set()
+        try:
+            reacts("duraklama", lambda e: e.checkpoint(1, 1))
+        finally:
+            sweeps.PAUSE.clear()
+
+        def stable(e):
+            e.atto.H_target[0] = 5000.0            # alan hedefe hiç oturmayacak kadar uzakta
+            e.wait_axis_stable("Z", 5000.0)
+        reacts("alan bekleme", stable)
+    finally:
+        sweeps.GUARD_PERIOD_S, sweeps.RAMP_STEP_S = period, step
+    assert sweeps.GUARD_PERIOD_S <= 2.0 and sweeps.RAMP_STEP_S > 0   # tasarım sınırı: KULLANIM.md 13. bölüm
+
+    # Power ve Temperature: birinci noktadan sonra ısınınca ikinci nokta ölçülmez, RF kapanır
+    for kind, kw, x in (("power", dict(power_start_dbm=-20, power_stop_dbm=-18, power_step_db=1), "power"),
+                        ("temperature", dict(temp_start_k=1.65, temp_stop_k=1.8, temp_step_k=0.15), "temperature")):
+        cfg, atto, vna = make(tmp, data_file=f"sicak_{x}.txt", **kw)
+        hot = threading.Event()
+        hot_when(atto, hot, **hot_value)
+        try:
+            sweeps.run(kind, cfg, atto, vna, on_point=lambda p: hot.set())
+            raise AssertionError(f"{kind}: 8 K'de bitti")
+        except RuntimeError as error:
+            assert "son emniyet" in str(error), error
+        assert len(rows(os.path.join(tmp, f"sicak_{x}.txt"))) == 1 + cfg.points and not vna.rf_state(), kind
+    # kapanış özel davranışı: sıcaklık yüksekken de alan sıfıra iner
+    cfg, atto, vna = make(tmp, data_file="sicak_field.txt", **FIELD_KW)
+    hot = threading.Event()
+    hot_when(atto, hot, **hot_value)
+    try:
+        sweeps.run("field", cfg, atto, vna, on_point=lambda p: hot.set())
+        raise AssertionError("field: 8 K'de bitti")
+    except RuntimeError as error:
+        assert "son emniyet" in str(error) and not isinstance(error, sweeps.SafeStateError), error
+    assert all(abs(h) < 1.5 for h in atto.H.values()) and not vna.rf_state()
+    print("OK F03 ortak mıknatıs koruması")
+
+
+def test_invalid_sensors(tmp):
+    """F04: None, NaN, sonsuz, metin ve eksik alan güvenlik kontrolünden geçemez; bayat durum da."""
+    cfg, atto, vna = make(tmp)
+    exp = sweeps.Experiment(cfg, atto, vna)
+    good = atto.snap()
+    for bad in (None, float("nan"), float("inf"), float("-inf"), "abc", True):
+        raises(exp.check_sample, {**good, "SampleTemperature": bad}, 1.65, text="Sample sıcaklığı")
+        raises(exp.magnet_temp, {**good, "MagnetTemperature": bad}, text="Mıknatıs sıcaklığı")
+    raises(exp.check_sample, {k: v for k, v in good.items() if k != "SampleTemperature"}, 1.65, text="geçersiz")
+    raises(exp.magnet_temp, {k: v for k, v in good.items() if k != "MagnetTemperature"}, text="geçersiz")
+    raises(exp.magnet_guard, float("nan"), float("nan"), text="geçersiz")
+    # uçtan uca: geçersiz ölçümle deney devam etmez, hiç nokta kaydedilmez
+    for key, value in (("SampleTemperature", float("nan")), ("MagnetTemperature", float("nan")),
+                       ("MagnetTemperature", float("inf")), ("SampleTemperature", None), ("MagnetTemperature", None)):
+        cfg, atto, vna = make(tmp, **FIELD_KW)
+        always = threading.Event()
+        always.set()
+        hot_when(atto, always, **{key: value})
+        seen = []
+        try:
+            sweeps.run("field", cfg, atto, vna, on_point=seen.append)
+            raise AssertionError((key, value))
+        except RuntimeError as error:
+            assert "geçersiz" in str(error), error
+        assert not seen and not vna.rf_state(), (key, value)
+    # alan NaN ise check_field'dan geçmemeli
+    cfg, atto, vna = make(tmp)
+    exp = sweeps.Experiment(cfg, atto, vna)
+    atto.read_field_oe = lambda axis, timeout=3.0: float("nan")
+    raises(exp.read_xyz, text="Could not read")
+    # bayat durum: cevap gelmiş gibi görünse de eski veriyle karar verilmez
+    cfg, atto, vna = make(tmp)
+    exp = sweeps.Experiment(cfg, atto, vna)
+    frozen = atto.snap()
+    atto.snap = lambda *a, **k: dict(frozen)
+    atto.status_time = time.monotonic() - sweeps.STATUS_MAX_AGE_S - 1
+    raises(exp.checked_status, text="eski")
+    print("OK F04 geçersiz sensör değerleri")
+
+
+def test_external_targets(tmp):
+    """F05: dışarıdan değişen alan hedefi yakalanır; yeni komut eski birleşimle kontrol edilmez."""
+    cfg, atto, vna = make(tmp)
+    exp = sweeps.Experiment(cfg, atto, vna)
+    assert exp.current_targets() == {"X": 0.0, "Y": 0.0, "Z": 0.0}       # önbellek sıfır
+    atto.external_change(1.65, 20000.0)                                   # biri WebApp'ten Z'yi 2 T yaptı
+    sent = events_of(atto, vna)
+    raises(exp.send_axis, "X", 100, text="dışarıdan")
+    raises(exp.set_xyz, (100, 0, 0), text="dışarıdan")
+    raises(exp.set_axis, "X", 100, text="dışarıdan")
+    assert not [c for c in sent if c.startswith("FIELD")], sent           # komut gitmedi
+    # yeni deney güncel birleşimi görür: X 100 + Z 2 T vektör sınırını aşar
+    fresh = sweeps.Experiment(cfg, atto, vna)
+    raises(fresh.set_axis, "X", 100, text="vektör")
+    assert not [c for c in sent if c.startswith("FIELD")], sent
+    # sıfır her zaman serbest; kapanış dışarıdan gelen hedefi de indirir
+    fresh.zero_all()
+    assert atto.H_target[0] == 0.0
+    # kendi komutumuz yanlış alarm vermez (cevap gecikse de)
+    cfg, atto, vna = make(tmp)
+    exp = sweeps.Experiment(cfg, atto, vna)
+    exp.set_axis("Z", 10)
+    exp.set_axis("Z", 20)
+    # set_xyz'nin son adımı değişmeyen eksenleri de gönderir: bu, dışarıdan değişikliği gizleyip üzerine yazmamalı
+    atto.H_target[2] = 400.0                                              # X (id 2) dışarıdan, hemen komuttan sonra
+    raises(exp.set_axis, "Z", 30, text="dışarıdan")
+    assert atto.H_target[2] == 400.0
+    # rampa sürerken öteki eksene dokunulursa durur
+    period, step = sweeps.GUARD_PERIOD_S, sweeps.RAMP_STEP_S
+    sweeps.GUARD_PERIOD_S, sweeps.RAMP_STEP_S = 0.05, 0.01
+    try:
+        cfg, atto, vna = make(tmp)
+        exp = sweeps.Experiment(cfg, atto, vna)
+        exp.set_xyz((0, 0, 0))
+        exp.sent_at.clear()
+        threading.Timer(0.2, lambda: atto.H_target.__setitem__(2, 700.0)).start()     # X (id 2) dışarıdan
+        raises(exp.set_xyz, (0, 0, 2000.0), text="dışarıdan")
+        # yolu vektör sınırını aşan rampa hiç başlamaz: Z yerinde kalır, komut gitmez
+        cfg, atto, vna = make(tmp, total_field_limit_oe=50.0)
+        atto.H_target[0] = atto.H[0] = 60.0
+        exp = sweeps.Experiment(cfg, atto, vna)
+        sent = events_of(atto, vna)
+        raises(exp.set_xyz, (10, 0, 0), text="Toplam |B|")
+        assert not sent and atto.H_target[0] == 60.0, sent[:3]
+        exp.zero_all()                                                    # sıfırlama aynı yoldan engellenmez
+        assert atto.H_target[0] == 0.0
+        # sınırın altında kalan aynı tür rampa çalışır
+        cfg, atto, vna = make(tmp)
+        atto.H_target[0] = atto.H[0] = 20.0
+        exp = sweeps.Experiment(cfg, atto, vna)
+        exp.set_xyz((10, 0, 0))
+        assert atto.H_target[2] == 10.0 and atto.H_target[0] == 0.0
+    finally:
+        sweeps.GUARD_PERIOD_S, sweeps.RAMP_STEP_S = period, step
+    # hedef cevabı hiç gelmezse: ölçülen alanla karşılaştırır, hiç okunamazsa komut gitmez
+    cfg, atto, vna = make(tmp)
+    exp = sweeps.Experiment(cfg, atto, vna)
+    exp.current_targets()
+    atto.read_targets_oe = lambda: {"X": None, "Y": None, "Z": None}
+    exp.set_axis("Z", 1.0)                                                # ölçülen alan hedefe yakın: geçer
+    exp.sent_at.clear()
+    atto.read_field_oe = lambda axis, timeout=3.0: None
+    raises(exp.set_axis, "Z", 2.0, text="okunamadı")
+    print("OK F05 dışarıdan değişen alan hedefi")
+
+
+def test_shutdown_order(tmp):
+    """F06: hata ve ABORT'ta RF OFF, alan sıfırlamasından önce gider."""
+    for mode in ("hata", "abort"):
+        cfg, atto, vna = make(tmp, data_file=f"sira_{mode}.txt", **FIELD_KW)
+        log = events_of(atto, vna)
+        mark, measure = [], vna.measure
+
+        def failing(measure=measure, mark=mark):
+            result = measure()
+            mark.append(len(log))
+            raise RuntimeError("ölçüm hatası")
+
+        def stop(point, mark=mark):
+            mark.append(len(log))
+            sweeps.STOP.set()
+
+        if mode == "hata":
+            vna.measure = failing
+        try:
+            sweeps.run("field", cfg, atto, vna, on_point=None if mode == "hata" else stop)
+            raise AssertionError(mode)
+        except (RuntimeError, sweeps.Aborted):
+            pass
+        after = log[mark[0]:]
+        assert after and after[0] == "OUTP OFF", (mode, after[:5])
+        assert any(c.startswith("FIELD") for c in after[1:]), (mode, after)
+        assert not vna.rf_state() and all(abs(h) < 1.5 for h in atto.H.values()), mode
+    print("OK F06 RF OFF önce")
+
+
+def test_zero_policy(tmp):
+    """F07: return_field_to_zero sadece normal bitişi belirler; hata ve ABORT her zaman sıfırlar."""
+    kw = dict(temperature_mode="CHECK_ONLY", b_segments_oe=[(10, 20, 10)], theta_deg=0, phi_deg=0)
+    for flag in (True, False):
+        for mode in ("normal", "hata", "abort"):
+            cfg, atto, vna = make(tmp, data_file=f"politika_{flag}_{mode}.txt", return_field_to_zero=flag, **kw)
+            if mode == "hata":
+                def failing():
+                    raise RuntimeError("ölçüm hatası")
+                vna.measure = failing
+            try:
+                sweeps.run("vector", cfg, atto, vna, on_point=(lambda p: sweeps.STOP.set()) if mode == "abort" else None)
+                assert mode == "normal", mode
+            except (RuntimeError, sweeps.Aborted):
+                assert mode != "normal", mode
+            target = abs(atto.H_target[0])
+            if mode == "normal" and not flag:
+                assert abs(target - 20) < 1e-6, (flag, mode, target)    # hold: son hedefte kaldı
+            else:
+                assert target == 0.0, (flag, mode, target)
+            assert not vna.rf_state(), (flag, mode)
+    # Power mıknatısa komut göndermez: hatada da alana dokunmaz (komut göndermediği alanı sıfırlamaz)
+    cfg, atto, vna = make(tmp, data_file="politika_power.txt", power_start_dbm=-20, power_stop_dbm=-18)
+    atto.set_field_oe("Z", 15.0)
+    def failing():
+        raise RuntimeError("ölçüm hatası")
+    vna.measure = failing
+    raises(sweeps.run, "power", cfg, atto, vna, text="ölçüm hatası")
+    assert atto.H_target[0] == 15.0
+    print("OK F07 sıfırlama politikası")
+
+
+def test_rf_after_verify(tmp):
+    """F08: RF ancak ayarlar okunup doğrulandıktan sonra açılır."""
+    # güç yazılamıyor (cihaz eski değerde kalıyor) ve yanlış okunuyor
+    for mode in ("yazılamıyor", "yanlış okuma", "sınır üstü okuma"):
+        cfg, atto, vna = make(tmp)
+        write, query = vna.res.write, vna.res.query
+        log = []
+
+        def w(cmd, write=write, log=log, mode=mode):
+            log.append(cmd)
+            if mode == "yazılamıyor" and cmd.upper().startswith("SOUR1:POW"):
+                return
+            write(cmd)
+
+        def q(cmd, query=query, mode=mode):
+            if cmd.upper().startswith("SOUR1:POW?") and mode != "yazılamıyor":
+                return "-3" if mode == "yanlış okuma" else "5"
+            return query(cmd)
+
+        vna.res.write, vna.res.query = w, q
+        if mode == "yazılamıyor":
+            vna.res.s["POW"] = -5.0
+        raises(vna.setup, cfg)
+        assert "OUTP ON" not in log and not vna.rf_state(), (mode, log)
+    # sıra: bütün okumalar RF ON'dan önce
+    cfg, atto, vna = make(tmp)
+    order, write, query = [], vna.res.write, vna.res.query
+    vna.res.write = lambda cmd: (order.append(cmd), write(cmd))[1]
+    vna.res.query = lambda cmd: (order.append(cmd), query(cmd))[1]
+    vna.setup(cfg)
+    on = order.index("OUTP ON")
+    assert all(any(c.startswith(q) for c in order[:on]) for q in ("SOUR1:POW?", "SENS1:FREQ:CENT?", "SENS1:SWE:POIN?"))
+    assert order.index("OUTP OFF") < order.index(next(c for c in order if c.startswith("SOUR1:POW ")))
+    assert vna.rf_state()
+    # RF ve sürekli taramayı açan state dosyası
+    cfg, atto, vna = make(tmp, use_state_recall=True, state_file=r"D:\recall_state3.cst")
+    write, log = vna.res.write, []
+
+    def w(cmd, write=write, res=vna.res, log=log):
+        log.append(cmd)
+        write(cmd)
+        if cmd.startswith("MMEM:LOAD"):
+            res.s.update(OUTP=1, CONT=1)
+
+    vna.res.write = w
+    vna.discover(cfg)
+    assert vna.res.s["OUTP"] == 0 and vna.res.s["CONT"] == 0, vna.res.s
+    assert log.index("OUTP OFF") == log.index(rf"MMEM:LOAD 'D:\recall_state3.cst'") + 1, log[:5]
+    print("OK F08 RF doğrulamadan sonra")
+
+
+def test_resume_rejects(tmp):
+    """F09: eksik ya da uyumsuz dosyaya devam edilmez, dosya değişmez; geçerli devam tam ölçümle aynı düzende."""
+    folder = os.path.join(tmp, "devam_red")
+    kw = dict(temperature_mode="CHECK_ONLY", axis_order=["Z", "X"],
+              field_segments_oe={"X": [(0, 20, 10)], "Y": [], "Z": [(0, 20, 10)]})
+    cfg, atto, vna = make(folder, data_file="tam.txt", **kw)
+    full = rows(sweeps.run("field", cfg, atto, vna))
+    n, header = cfg.points, full[0]
+    joined = lambda lines: "\n".join(lines) + "\n"
+    cases = {
+        "ilk sweep yarım": (joined(full[:1 + 2]), {}, "yarım"),
+        "sonraki sweep yarım": (joined(full[:1 + n + 7]), {}, "yarım"),
+        "son satır kesik": (joined(full[:1 + n]) + full[1 + n][:40], {}, "yarım"),
+        "son satır kolon eksik": (joined(full[:1 + n]) + " ".join(full[1 + n].split()[:3]) + "\n", {}, "yarım"),
+        "farklı points": (joined(full[:1 + 2 * n]), {"points": 21}, "frekans"),
+        "çok points": (joined(full[:1 + 2 * n]), {"points": 201}, "yarım"),
+        "farklı frekans": (joined(full[:1 + 2 * n]), {"center_ghz": 13.5}, "frekans"),
+        "farklı hedef sırası": (joined(full[:1 + 4 * n]), {"axis_order": ["X", "Z"]}, "hedef sırasına"),
+        "farklı trace": (joined(full[:1 + 2 * n]), {"selected_traces": ["CH1_S21_MLOG"]}, "trace"),
+    }
+    for name, (content, change, text) in cases.items():
+        path = os.path.join(folder, "red.txt")
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(content)
+        c, atto, vna = make(folder, resume_file=path, **{**kw, **change})
+        log = events_of(atto, vna)
+        raises(sweeps.check_resume, c, "field", text=text)
+        try:
+            sweeps.run("field", c, atto, vna)
+            raise AssertionError(f"{name}: devam edildi")
+        except (ValueError, RuntimeError) as error:
+            assert text in str(error), (name, error)
+        with open(path, encoding="utf-8", newline="") as f:
+            assert f.read() == content, f"{name}: reddedilen dosya değişti"
+        assert not log, f"{name}: cihaza komut gitti: {log[:3]}"
+    # deney türü farklı
+    path = os.path.join(folder, "red.txt")
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(joined(full[:1 + 2 * n]))
+    raises(sweeps.check_resume, Config(resume_file=path, points=n, power_start_dbm=-10, power_stop_dbm=-5), "power",
+           text="kolonlar")
+    # _config.json'daki ayar farklıysa (IFBW frekans ekseninden görünmez)
+    from lab import gecmis
+    os.makedirs(os.path.join(folder, gecmis.SIDE_DIR), exist_ok=True)
+    cfg.save(gecmis.side_path(path, "_config.json"))
+    c, atto, vna = make(folder, resume_file=path, ifbw_hz=500.0, **kw)
+    raises(sweeps.check_resume, c, "field", text="ifbw_hz")
+    c, atto, vna = make(folder, resume_file=path, **kw)
+    assert sweeps.check_resume(c, "field") == 2                             # ayarlar aynıysa kabul
+    os.remove(gecmis.side_path(path, "_config.json"))
+    # VNA dosyadakinden farklı bir aralıkta kurulduysa ilk noktadan önce durur, dosyaya yazmaz
+    c, atto, vna = make(folder, resume_file=path, **kw)
+    exp = sweeps.Experiment(c, atto, vna)
+    exp.resume_range = (1.0, 2.0)
+    vna.discover(c)
+    raises(exp.setup_vna, text="devam edilen dosyadakiyle")
+    print("OK F09 devam dosyası doğrulaması")
+
+
+def test_build_points_tolerance():
+    """F10: yüksek alanda ayrı noktalar birleşmez; uçlar, ters tarama, tek nokta, bitişik parçalar doğru."""
+    bp = sweeps.build_points
+    high = bp([(89999, 90000, 0.1)])
+    assert len(high) == 11 and high[0] == 89999 and high[-1] == 90000, high
+    assert np.allclose(np.diff(high), 0.1), high
+    down = bp([(90000, 89999, -0.1)])
+    assert len(down) == 11 and down[0] == 90000 and down[-1] == 89999, down
+    assert bp([(90000, 90000.5, 0.1)])[-1] == 90000.5 and len(bp([(90000, 90000.5, 0.1)])) == 6
+    assert bp([(90000, 90000, 0)]) == [90000.0] and bp([(90000, 90000, 5)]) == [90000.0]
+    joined = bp([(89990, 90000, 2), (90000, 89990, -5)])
+    assert joined == [89990, 89992, 89994, 89996, 89998, 90000, 89995, 89990], joined      # sınırdaki 90000 bir kez
+    assert bp([(0, 0.3, 0.1), (0.3, 0.3, 0)]) == bp([(0, 0.3, 0.1)]) and len(bp([(0, 0.3, 0.1)])) == 4
+    assert bp([(0, 1, 0.1)])[-1] == 1.0                                   # yuvarlama hedefi aşmaz
+    assert max(bp([(0, 0.3, 0.1)])) <= 0.3
+    for bad in ([(1e16, 1e16 + 100, 1)], [(0, float("inf"), 1)], [(0, float("nan"), 1)], [(0, 1)], [5], [("a", 1, 1)]):
+        raises(bp, bad)
+    # adaptive ve form dönüşümü de aynı toleransı kullanır
+    r = lambda f0: {"f0": f0, "depth": 0.5}
+    fine = sweeps.adaptive_points([(89999, r(1e10)), (90000, r(1e10 + 5e6))], 0.1)
+    assert len(fine) == 9, fine
+    assert bp(sweeps.parse_segments(sweeps.format_segments([(90000, 90000.5, 0.1)]))) == bp([(90000, 90000.5, 0.1)])
+    print("OK F10 nokta üretimi")
+
+
+def test_scpi_strings(tmp):
+    """F11: state dosya yolu ve cihazdan okunan trace adı SCPI komutu oluşturamaz."""
+    from lab.vna import ascii_text, scpi_string
+    for good in (r"D:\recall_state3.cst", r"C:\Program Files\VNA\state 1.cst", "D:/a-b_c.csa"):
+        assert scpi_string(good) == good
+    for bad in ("a'b", 'a"b', "a;b", "a\rb", "a\nb", "a\tb", "x';*RST;'", "", "   ", "şçğ.cst"):
+        raises(scpi_string, bad, text="geçersiz")
+    for bad in ("x';OUTP ON;'", 'x"y', "x\ny"):
+        cfg, atto, vna = make(tmp, use_state_recall=True, state_file=bad)
+        log = events_of(atto, vna)
+        raises(sweeps.preflight, cfg, "field", text="state")
+        raises(vna.discover, cfg, text="state")
+        raises(sweeps.run, "field", cfg, atto, vna, text="state")
+        assert not log, log
+    sweeps.preflight(Config(use_state_recall=True, state_file=r"D:\recall_state3.cst"), "field")
+    sweeps.preflight(Config(use_state_recall=False, state_file="x';y"), "field")      # kullanılmıyorsa engellemez
+    # cihazdan gelen trace adı
+    cfg, atto, vna = make(tmp)
+    vna.res.catalog = {"a'b": "S21"}
+    vna.res.formats = {"a'b": "MLOG"}
+    log = events_of(atto, vna)
+    raises(vna.discover, cfg, text="trace adı")
+    assert not log, log
+    # ekran notu
+    text = ascii_text('kişi"1\'\r\n;OUTP ON')
+    assert not set("\"'\r\n") & set(text) and text.isascii(), text
+    print("OK F11 SCPI metinleri")
+
+
+def test_config_ranges(tmp):
+    """F12: aralık dışı ayar, form olmadan da (Config, JSON, plan) cihaz komutu gitmeden reddedilir."""
+    import json
+    pf = sweeps.preflight
+    for kw, text in ((dict(target_temp_k=399), "target_temp_k"), (dict(return_temp_k=399), "return_temp_k"),
+                     (dict(temp_stable_hits=0), "temp_stable_hits"), (dict(field_stable_hits=0), "field_stable_hits"),
+                     (dict(temp_tol_k=0.0), "temp_tol_k"), (dict(field_tol_oe=-1.0), "field_tol_oe"),
+                     (dict(temp_poll_s=0.0), "temp_poll_s"), (dict(field_poll_s=-1.0), "field_poll_s"),
+                     (dict(points=0), "points"), (dict(points=100000), "points"), (dict(ifbw_hz=0.0), "ifbw_hz"),
+                     (dict(center_ghz=-1.0), "center_ghz"), (dict(span_ghz=-1.0), "span_ghz"),
+                     (dict(averaging_count=0), "averaging_count"), (dict(magnet_temp_max_k=-1.0), "magnet_temp_max_k"),
+                     (dict(total_field_limit_oe=-5.0), "total_field_limit_oe")):
+        raises(pf, Config(**kw), "field", text=text)
+        raises(sweeps.check_config, Config(**kw), text=text)
+    for kind in sweeps.KINDS.values():
+        pf(Config(power_stop_dbm=-20) if kind == "power" else Config(), kind)      # varsayılanlar geçerli
+    path = os.path.join(tmp, "elle.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"target_temp_k": 399, "return_temp_k": 399, "temp_stable_hits": 0, "field_stable_hits": 0}, f)
+    loaded = Config.load(path)
+    raises(pf, loaded, "field", text="target_temp_k")
+    cfg, atto, vna = make(tmp, target_temp_k=399, **{k: v for k, v in FIELD_KW.items()})
+    log = events_of(atto, vna)
+    raises(sweeps.run, "field", cfg, atto, vna, text="target_temp_k")
+    assert not log, log
+    raises(sweeps.run_step, "Sıcaklığa git", 399, Config(), atto, vna, text="1.3")
+    raises(sweeps.check_temperature, 0.5, text="1.3")
+    raises(sweeps.check_temperature, float("nan"), text="1.3")
+    exp = sweeps.Experiment(Config(), atto, vna)
+    raises(exp.goto_temperature, 399, text="1.3")
+    assert not log, log
+    # güvenli adımlar ayar hatasından etkilenmez
+    cfg, atto, vna = make(tmp, target_temp_k=399)
+    sweeps.run_step("RF kapat", None, cfg, atto, vna)
+    print("OK F12 merkezi ayar doğrulaması")
+
+
+def test_reply_matching():
+    """F13: eski ya da gecikmiş cevap yeni isteğin cevabı sayılmaz."""
+    from lab.attodry import AttoDRY, START_FUNC
+
+    class Sio:
+        connected = True
+        on_emit = None
+
+        def emit(self, event, payload=None):
+            if self.on_emit:
+                self.on_emit()
+
+    atto = AttoDRY("sim")
+    atto.sio = Sio()
+    reply = lambda state, name=START_FUNC, iface="sample": {"result": {"func": name, "interface": iface, "state": state}}
+    # önceden saklanan başarı cevabı
+    atto._on_reply("exec", reply("eski"))
+    assert atto.execute(START_FUNC, timeout=0.2, strict=False) is None
+    atto._late.clear()
+    try:
+        atto._on_reply("exec", reply("eski"))
+        atto.execute(START_FUNC, timeout=0.2)
+        raise AssertionError("eski cevap kabul edildi")
+    except TimeoutError:
+        pass
+    # zaman aşımına uğrayan isteğin cevabı sonradan gelir: sonraki isteğe sayılmaz, kendi cevabı alınır
+    # (eski cevap önce gelir ve istek onunla bitebilirdi; yeni cevap 0.3 s sonra)
+    atto.sio.on_emit = lambda: (atto._on_reply("exec", reply("gecikmiş")),
+                                threading.Timer(0.3, atto._on_reply, ("exec", reply("yeni"))).start())
+    assert atto.execute(START_FUNC, timeout=2)["state"] == "yeni"
+    # aynı komuta ardışık istekler: her istek kendi cevabını alır
+    states = iter(("bir", "iki"))
+    atto.sio.on_emit = lambda: atto._on_reply("exec", reply(next(states)))
+    assert atto.execute(START_FUNC, timeout=1)["state"] == "bir"
+    assert atto.execute(START_FUNC, timeout=1)["state"] == "iki"
+    # gecikmeli gelen ama isteğe ait cevap (başka iş parçacığından)
+    atto.sio.on_emit = lambda: threading.Timer(0.2, atto._on_reply, ("exec", reply("geç"))).start()
+    assert atto.execute(START_FUNC, timeout=2)["state"] == "geç"
+    # başka arayüzün cevabı kabul edilmez; arayüz yazmayan cevap edilir
+    atto._late.clear()
+    atto.sio.on_emit = lambda: atto._on_reply("exec", reply("vti", iface="vti"))
+    assert atto.execute(START_FUNC, timeout=0.2, strict=False) is None
+    atto._late.clear()
+    atto.sio.on_emit = lambda: atto._on_reply("exec", {"result": {"func": START_FUNC, "state": "adsız"}})
+    assert atto.execute(START_FUNC, timeout=1)["state"] == "adsız"
+    # get: değer ve zaman aşımı
+    atto.sio.on_emit = lambda: atto._on_reply("get", {"result": {"prop": "P", "interface": "sample", "value": 7}})
+    assert atto.get("P", timeout=1) == 7
+    atto.sio.on_emit = None
+    assert atto.get("P", timeout=0.2) is None
+    # geç cevap kaydı süresiz değil: cevap hiç gelmediyse sonraki isteği sonsuza kadar bozmaz
+    atto.LATE_REPLY_S = 0.05
+    assert atto.get("Q", timeout=0.1) is None
+    time.sleep(0.1)
+    atto.sio.on_emit = lambda: atto._on_reply("get", {"result": {"prop": "Q", "interface": "sample", "value": 3}})
+    assert atto.get("Q", timeout=1) == 3
+    # güncel alan hedefi: istekten önceki cevap sayılmaz
+    atto.sio.on_emit = None
+    atto.setpoint_t = {i: (0.5, 0.0) for i in (0, 1, 2)}
+    assert atto.read_targets_oe(timeout=0.1) == {"X": None, "Y": None, "Z": None}
+    print("OK F13 cevap eşleştirme")
+
+
+def test_trace_parameter(tmp):
+    """F14: ad ve format aynı kalıp S-parametresi değişirse veri yanlış etiketle kaydedilmez."""
+    cfg, atto, vna = make(tmp)
+    vna.setup(cfg)
+    vna.measure()
+    vna.res.catalog["Tr1"] = "S11"
+    raises(vna.measure, text="S11")
+    vna.res.catalog["Tr1"] = "S21"
+    vna.measure()
+    del vna.res.catalog["Tr1"]
+    raises(vna.measure, text="yok")
+    cfg, atto, vna = make(tmp, data_file="etiket.txt", temperature_mode="CHECK_ONLY",
+                          field_segments_oe={"X": [], "Y": [], "Z": [(0, 20, 10)]})
+    seen = []
+
+    def change(point, vna=vna):
+        seen.append(point)
+        vna.res.catalog["Tr1"] = "S11"
+
+    raises(sweeps.run, "field", cfg, atto, vna, change, text="S11")
+    assert len(seen) == 1 and len(rows(os.path.join(tmp, "etiket.txt"))) == 1 + cfg.points
+    print("OK F14 trace S-parametresi")
+
+
+def test_safety(tmp):
+    test_rf_off_failure(tmp)
+    test_guard_everywhere(tmp)
+    test_invalid_sensors(tmp)
+    test_external_targets(tmp)
+    test_shutdown_order(tmp)
+    test_zero_policy(tmp)
+    test_rf_after_verify(tmp)
+    test_resume_rejects(tmp)
+    test_build_points_tolerance()
+    test_scpi_strings(tmp)
+    test_config_ranges(tmp)
+    test_reply_matching()
+    test_trace_parameter(tmp)
+
+
 def main():
     assert sweeps.build_points([(0, 30, 10), (30, -10, -20)]) == [0, 10, 20, 30, 10, -10]
     assert sweeps.build_points([(5, 5, 0)]) == [5]
@@ -594,6 +1200,7 @@ def main():
         test_resume(tmp)
         test_vna_sharing(tmp)
         test_version_check(tmp)
+        test_safety(tmp)
         cases = {
             "field": (dict(temperature_mode="CHECK_ONLY", axis_order=["Z", "X"],
                            field_segments_oe={"X": [(0, 10, 10)], "Y": [], "Z": [(0, 20, 10)]}), 5),
@@ -634,6 +1241,15 @@ def main():
             assert len(pts) == n_points and "CH1_S21_POL" in names and "CH1_S21_MLOG" in names, (kind, names)
             assert isinstance(pts[0][2]["CH1_S21_POL"], dict) and len(pts[0][1]) == cfg.points
             print(f"OK {kind}: {n_points} points, {len(lines) - 1} rows")
+            # F09: her deney türünde geçerli devam, tam ölçümle aynı düzende
+            half = os.path.join(tmp, f"{kind}_yarim.txt")
+            with open(half, "w", encoding="utf-8", newline="") as f:
+                f.write("\n".join(lines[:1 + cfg.points]) + "\n")
+            cfg2, atto2, vna2 = make(tmp, resume_file=half, **kw)
+            sweeps.run(kind, cfg2, atto2, vna2)
+            again = rows(half)
+            assert len(again) == len(lines) and again[:1 + cfg.points] == lines[:1 + cfg.points], kind
+            assert sweeps.done_points(half, cfg.points) == n_points, kind
 
         # Mevcut dosyanın üzerine yazmamalı
         cfg, atto, vna = make(tmp, data_file="field.txt", temperature_mode="CHECK_ONLY")

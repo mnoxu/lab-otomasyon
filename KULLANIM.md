@@ -160,7 +160,8 @@ adım 100 Oe, ince adım 20 Oe):
   ~50 Oe/s hızıyla iner). Program rampanın ortasında kapanırsa mıknatıs son ara hedefte kalır.
 - **⏸ PAUSE:** o anki nokta bitince bekler; tekrar bas → devam. Duraklarken alan, sıcaklık ve
   **RF açık** olduğu gibi kalır.
-- **■ ABORT** (ya da **F12**): mevcut bekleme biter bitmez durur → bütün eksenler 0 Oe → RF OFF. Kuyruk varsa o da durur.
+- **■ ABORT** (ya da **F12**): mevcut bekleme biter bitmez durur → önce RF OFF → deney mıknatısa komut gönderdiyse bütün
+  eksenler 0 Oe (**Bitince alanı sıfırla** kapalı olsa da). Kuyruk varsa o da durur.
   O ana kadar ölçülen noktalar dosyada kalır.
 - Deney sürerken pencere kapatılamaz; önce ABORT et.
 
@@ -189,7 +190,9 @@ adım 100 Oe, ince adım 20 Oe):
    **aynı dosyanın sonuna** sonraki noktadan devam eder; önceki noktalara mıknatıs ya da VNA komutu gitmez.
    Kuyruğu başlatınca çalışır. Kullanılamadığı durumlar:
    - Field'da **Adaptive ince adım** açıksa (ince noktalar ilk çalışmanın sonuçlarına göre seçilmişti).
-   - Dosyanın son noktası yarım yazılmışsa (çökme anında); program dokunmaz, dosyaya elle bakılmalı.
+   - Dosyanın herhangi bir noktası yarım yazılmışsa (çökme anında); program dokunmaz, dosyaya elle bakılmalı.
+   - Dosya bu ayarlarla uyuşmuyorsa: nokta sayısı, frekans ekseni, deney türü, hedef sırası, trace'ler ya da kayıtlı
+     ölçüm ayarları (IFBW, ortalama, güç, sıcaklık) farklıysa. Dosya hiç değişmez, cihaza da komut gitmez.
    - Trace'ler değiştiyse (kolonlar uyuşmaz).
    VNA koptuysa önce **Cihaz → Bağlantıyı kes → Bağlan** ile bağlantıyı yenile.
 
@@ -434,11 +437,25 @@ LabVIEW tarafı bu notu okumaz; onlara VNA ekranındaki **KULLANIMDA** satırın
 - **Mıknatıs donanım sınırları her zaman korunur** (X/Y 1 T, Z 9 T, vektör 1 T); istersen Ayarlar → Mıknatıs'ta
   daha küçük sınır ver.
 - **Mıknatıs sıcaklığı 7.0 K'yi geçerse** deney her durumda durur (quench ~7.9 K). **Mıknatıs maks. sıcaklık**
-  ayarı bundan küçük olmalı. Alan rampası sırasında da 10 s'de bir bakılır.
+  ayarı bundan küçük olmalı. Bütün deneylerde; rampa, bekleme ve duraklama sırasında
+  da en çok 2 s'de bir bakılır (tepki ~3 s + cihazın cevabı). VNA sweep'i bölünemez: sweep'ten hemen önce ve hemen sonra bakılır,
+  sweep sırasında ihlal olduysa o nokta kaydedilmez. attoDRY durumu 15 s'den eskiyse, sıcaklık eksik ya da geçersizse
+  (NaN, sonsuz) deney durur. Güvenli kapanışta bu denetim alanı sıfıra indirmeyi engellemez.
 - **Alan rampası** Alan rampa hızıyla (varsayılan 40 Oe/s): bekleme süresi otomatik uzar (9 T'den sıfıra ~40 dk; zaman aşımı = ayar + rampa x 1.5).
 - **ARM** her başlatmadan sonra kendiliğinden kalkar; her deney bilinçli olarak başlatılır.
-- Deney nasıl biterse bitsin (normal / hata / ABORT): **RF kapanır**; mıknatıs 0 Oe'ye iner
-  (Field her zaman; Vector ve Theta-Phi'de **Bitince alanı sıfırla** açıksa, varsayılan açık).
+- Deney nasıl biterse bitsin (normal / hata / ABORT): **önce RF kapanır**, sonra alan iner. Normal bitişte Field her
+  zaman, Vector ve Theta-Phi **Bitince alanı sıfırla** açıksa (varsayılan açık) sıfırlar. Hata ve ABORT'ta deney mıknatısa
+  komut gönderdiyse alan bu ayardan bağımsız sıfırlanır. Power ve Temperature mıknatısa komut göndermez, alana dokunmaz.
+- **RF kapanışı ya da alan sıfırlaması doğrulanamazsa iş başarılı sayılmaz:** kuyruk durur, başarı bildirimi gitmez, program
+  sonraki açılışta güvenli kapanış önerir. Bu durumda VNA ve attoDRY ön panellerini kontrol et.
+- **RF ayarlar doğrulandıktan sonra açılır.** Kurulum boyunca RF kapalıdır; güç ya da başka bir ayar okunan değerle
+  uyuşmazsa RF hiç açılmaz. State dosyası RF'yi ya da sürekli taramayı açmışsa hemen kapatılır.
+- **Alan komutundan önce mıknatıstaki güncel hedefler okunur.** Biri WebApp'ten ya da LabVIEW'den hedefi değiştirdiyse
+  deney durur; sınır kontrolü eski bir hedef birleşimiyle yapılmaz. Rampanın bütün yolu baştan denetlenir: yolda vektör
+  sınırı aşılacaksa (ör. Z 1 T'nin üstündeyken X istemek) rampa hiç başlamaz, önce Z'yi indir.
+- **Ölçüm sırasında trace'in S-parametresi değişirse** (ad ve format aynı kalsa bile) nokta kaydedilmez, deney durur.
+- **Ayarlar arayüzden bağımsız denetlenir:** elle düzenlenmiş JSON, plan ya da kuyruk kaydındaki aralık dışı değer (ör. 399 K,
+  kararlılık sayısı 0) cihaza komut gitmeden reddedilir. Sıcaklık hedefi her yerde 1.3–300 K.
 - **PAUSE'da RF açık kalır.** Uzun duraklama gerekiyorsa ABORT et.
 - **Notebook'larla aynı anda bağlanma.** Program bunu engelleyemez; ama ölçüm sırasında VNA ayarı ya da
   mıknatıs alanı dışarıdan değişirse fark eder ve deneyi durdurur (veri yanlış kaydedilmez).
@@ -460,6 +477,17 @@ LabVIEW tarafı bu notu okumaz; onlara VNA ekranındaki **KULLANIMDA** satırın
   Yarıda kalan kuyruk işi ❌ olarak işaretlenir (veri dosyasında o ana kadarki noktalar durur).
   Gerçek cihaz modunda yarıda kalan bir deney, simülasyon modunda açınca kurtarılmaz; o modda açman istenir.
 - Bir şey ters giderse: **ABORT** → log'u oku (Ayarlar → Log) → attoDRY ve VNA ön panellerini kontrol et.
+
+### Ağ güvenliği
+
+- **attoDRY bağlantısı şifresizdir:** varsayılan adres `http://192.168.1.1`, komutlar ve ölçümler Socket.IO ile açık gider.
+  VNA'nın VISA bağlantısı da şifrelenmez ve bu program iki cihazda da kimlik doğrulaması yapmaz. Aynı ağa erişen biri
+  komut gönderebilir ya da trafiği okuyabilir.
+- **Güven sınırı ağın kendisidir.** Cihazları erişimi kontrollü, ayrı bir lab ağında tut; dışarıdan erişim gerekiyorsa VPN
+  kullan. Cihazları herkese açık ağa bağlama.
+- **HTTPS varsayma:** attoDRY'nin ya da VNA'nın güvenli bir bağlantı sunup sunmadığı doğrulanmadı. Üreticiden öğrenmeden
+  adresi `https` yapma; sertifika doğrulamasını kapatarak çözüm üretme. Bu, yazılımla çözülen bir konu değil, ağ altyapısı
+  gereksinimidir.
 
 ## 14. Küçük kolaylıklar
 
