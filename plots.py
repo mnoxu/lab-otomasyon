@@ -11,8 +11,9 @@ import pyqtgraph.exporters
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
 
-from lab.analysis import (default_x, find_resonance, find_series, line_slice, map_grid, read_txt, series_curves,
-                          split_points, uniform_axis, write_series_csv)
+from lab.analysis import (BACKGROUNDS, default_x, find_resonance, find_series, line_slice, map_grid, read_txt,
+                          series_curves, signal_to_display, split_points, subtract_background, uniform_axis,
+                          write_series_csv)
 from lab.vna import TRACE_DEFINITIONS, TRACE_FORMAT_INFO
 from lab import gecmis
 from lab.config import label as nice
@@ -63,6 +64,12 @@ class SweepPlots(QtWidgets.QWidget):
         fill_combo(self.res_mode, ["auto", "dip", "peak", "kapalı"])
         self.res_mode.currentTextChanged.connect(self.redraw)
         top.addWidget(self.res_mode)
+        self.res_fit = QtWidgets.QCheckBox("Lorentz fit")
+        self.res_fit.setToolTip("Yarı yükseklik yerine Lorentz eğrisi oturtur (doğrusal arka planla): eğimli arka planda ve "
+                                "gürültüde f₀, FWHM ve Q daha doğru çıkar. Oturan eğri trace'in üstüne kesikli çizilir. "
+                                "Oturmazsa yarı yükseklik sonucu kalır.")
+        self.res_fit.toggled.connect(self.redraw)
+        top.addWidget(self.res_fit)
         self.res_y = QtWidgets.QComboBox()
         self.res_y.addItems(list(RES_Y))
         self.res_y.currentTextChanged.connect(self.redraw)
@@ -147,12 +154,12 @@ class SweepPlots(QtWidgets.QWidget):
         self.redraw()
 
     def resonance(self, i, name):
-        mode = self.res_mode.currentData()
-        key = (i, name, mode)
+        mode, fit = self.res_mode.currentData(), self.res_fit.isChecked()
+        key = (i, name, mode, fit)
         if key not in self.res_cache:
             p = self.points[i]
             try:
-                self.res_cache[key] = find_resonance(p["freq_hz"], p["data"][name], trace_format(name), mode)
+                self.res_cache[key] = find_resonance(p["freq_hz"], p["data"][name], trace_format(name), mode, fit)
             except Exception:
                 self.res_cache[key] = None
         return self.res_cache[key]
@@ -242,6 +249,9 @@ class SweepPlots(QtWidgets.QWidget):
         if r is not None:
             self.res_line.setValue(r["f0"] / 1e9)
             self.p_trace.addItem(self.res_line)
+            if r.get("fit"):                # oturan Lorentz: göz kontrolü için trace'in üstüne
+                self.p_trace.plot(r["fit_f"] / 1e9, signal_to_display(r["fit_model"], fmt),
+                                  pen=pg.mkPen(col("#ff6bd6"), width=1.5, style=Qt.DashLine))
         self.update_readout()
 
     def update_readout(self):
@@ -255,7 +265,9 @@ class SweepPlots(QtWidgets.QWidget):
         text = f"İmleç: {fc:.6f} GHz → {np.interp(fc, f, y):.6g}"
         r = self.resonance(i_sel, name) if self.res_mode.currentData() != "kapalı" else None
         if r is not None:
-            text += (f"   |   Rezonans ({r['kind']}): f₀ = {r['f0'] / 1e9:.6f} GHz, "
+            how = (", Lorentz fit" if r.get("fit") else
+                   ", " + t("fit oturmadı: yarı yükseklik") if self.res_fit.isChecked() else "")
+            text += (f"   |   Rezonans ({r['kind']}{how}): f₀ = {r['f0'] / 1e9:.6f} GHz, "
                      f"FWHM = {r['fwhm'] / 1e6:.3f} MHz, Q = {r['q']:.0f}")
         self.readout.setText(text)
 
@@ -269,7 +281,8 @@ class SweepPlots(QtWidgets.QWidget):
         table = self.resonance_table(name)
         x_label = self.points[-1]["x_label"]
         np.savetxt(path, table, delimiter=",", fmt="%.10g",
-                   header=f"{x_label},f0_Hz,FWHM_Hz,Q,depth  # trace={name}, mode={self.res_mode.currentData()}",
+                   header=f"{x_label},f0_Hz,FWHM_Hz,Q,depth  # trace={name}, mode={self.res_mode.currentData()}, "
+                          f"lorentz_fit={self.res_fit.isChecked()}",
                    comments="")
 
 
@@ -304,6 +317,7 @@ class FreePlot(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
         self.table, self.n, self.path, self.defaults, self.view = {}, 1, "", ("", "", ""), None
+        self.traces = set()            # Freq_GHz'den sonraki kolonlar: arka plan sadece bunlardan çıkarılır
         h = QtWidgets.QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
         side = QtWidgets.QWidget()
@@ -328,6 +342,14 @@ class FreePlot(QtWidgets.QWidget):
         self.map_radio.toggled.connect(self.draw)
         form.addWidget(self.map_radio)
         form.addWidget(QtWidgets.QRadioButton("Çizgi (tek kesit)"))
+        form.addWidget(QtWidgets.QLabel("Arka plan çıkar"))
+        self.background = QtWidgets.QComboBox()
+        fill_combo(self.background, BACKGROUNDS)
+        self.background.setToolTip("Trace kolonundan referans taramayı çıkarır: sabit arka plan gider, alanla / sıcaklıkla "
+                                   "değişen kısım kalır. Ortanca: her frekans noktasında bütün taramaların ortancası "
+                                   "(rezonans taramadan taramaya kayıyorsa en temiz sonuç).")
+        self.background.currentIndexChanged.connect(self.draw)
+        form.addWidget(self.background)
 
         self.map_options = QtWidgets.QWidget()
         options = QtWidgets.QVBoxLayout(self.map_options)
@@ -382,6 +404,7 @@ class FreePlot(QtWidgets.QWidget):
         """Dosyadan okunmuş kolonlar. Elle seçilen kolonlar yeni dosyada da varsa korunur; önceki dosyanın varsayılanı
         yeni dosyanınkine geçer (Z dosyasından X dosyasına: Bz → Bx, X ↔ Y yapılmışsa o da kalır)."""
         self.table = dict(zip(header, data.T))
+        self.traces = set(header[header.index("Freq_GHz") + 1:])
         self.path = path
         drops = np.flatnonzero(np.diff(self.table["Freq_GHz"]) < 0)     # split_points ile aynı: frekans başa döner
         self.n = int(drops[0]) + 1 if drops.size else len(data)
@@ -400,6 +423,11 @@ class FreePlot(QtWidgets.QWidget):
             box.blockSignals(False)
         self.view = None
         self.draw()
+
+    def column(self, name):
+        """Kolon; trace kolonuysa seçili arka plan çıkarılmış haliyle (eksen ve sabit kolonlara dokunulmaz)."""
+        values = self.table[name]
+        return subtract_background(values, self.n, self.background.currentData()) if name in self.traces else values
 
     def swap_axes(self):
         x, y = self.boxes["x"].currentText(), self.boxes["y"].currentText()
@@ -448,7 +476,7 @@ class FreePlot(QtWidgets.QWidget):
             plot.autoRange()
 
     def draw_map(self, xn, yn, zn):
-        xs, ys, Z = map_grid(self.table[xn], self.table[yn], self.table[zn], self.n)
+        xs, ys, Z = map_grid(self.table[xn], self.table[yn], self.column(zn), self.n)
         xs, Z = uniform_axis(xs, Z, 1)
         ys, Z = uniform_axis(ys, Z, 0)
         self.img.setImage(Z.T, autoLevels=False)
@@ -457,10 +485,11 @@ class FreePlot(QtWidgets.QWidget):
         self.img.setRect(QtCore.QRectF(xs[0] - dx / 2, ys[0] - dy / 2, xs[-1] - xs[0] + dx, ys[-1] - ys[0] + dy))
         self.cbar.setColorMap(COLOR_MAPS[self.cmap.currentText()])
         self.cbar.setLevels(self.color_range(Z))
-        self.map_plot.setTitle(f"Renk: {zn}")
+        mode = self.background.currentData()
+        self.map_plot.setTitle(f"Renk: {zn}" + (f" − arka plan ({t(mode)})" if mode != "yok" and zn in self.traces else ""))
 
     def draw_line(self, xn, yn, _zn):
-        x, y = self.table[xn], self.table[yn]
+        x, y = self.column(xn), self.column(yn)
         where, count = line_slice(x, y, self.n, self.slider.value())
         self.slider.blockSignals(True)
         self.slider.setRange(0, count - 1)
@@ -651,6 +680,8 @@ class SeriesSummary(QtWidgets.QDialog):
         self.trace_combo = QtWidgets.QComboBox()
         self.mode_combo = QtWidgets.QComboBox()
         self.mode_combo.addItems(["auto", "dip", "peak"])
+        self.fit_box = QtWidgets.QCheckBox("Lorentz fit")
+        self.fit_box.setToolTip("Rezonansları yarı yükseklik yerine Lorentz fit ile bulur.")
         self.y_combo = QtWidgets.QComboBox()
         self.y_combo.addItems(list(self.Y))
         export = QtWidgets.QPushButton("CSV kaydet…")
@@ -661,7 +692,7 @@ class SeriesSummary(QtWidgets.QDialog):
         series_title = QtWidgets.QLabel("Seri:")
         for widget in (pick, refresh, self.folder_label, series_title, self.series_combo,
                        QtWidgets.QLabel("Trace:"), self.trace_combo, QtWidgets.QLabel("Rezonans:"),
-                       self.mode_combo, self.y_combo, export):
+                       self.mode_combo, self.fit_box, self.y_combo, export):
             bar.addWidget(widget)
         bar.insertStretch(3, 1)
         if entries is not None:       # karşılaştırma: klasör ve seri seçimi yok
@@ -678,6 +709,7 @@ class SeriesSummary(QtWidgets.QDialog):
         self.series_combo.currentTextChanged.connect(lambda *_: self.compute(keep_trace=False))
         self.trace_combo.currentTextChanged.connect(lambda *_: self.compute(keep_trace=True))
         self.mode_combo.currentTextChanged.connect(lambda *_: self.compute(keep_trace=True))
+        self.fit_box.toggled.connect(lambda *_: self.compute(keep_trace=True))
         self.y_combo.currentTextChanged.connect(self.draw)
         self.scan()
 
@@ -709,7 +741,7 @@ class SeriesSummary(QtWidgets.QDialog):
     def compute(self, keep_trace):
         entries = self.series.get(self.series_combo.currentText(), [])
         trace = self.trace_combo.currentText() if keep_trace else None
-        self.curves = series_curves(entries, trace, self.mode_combo.currentText())
+        self.curves = series_curves(entries, trace, self.mode_combo.currentText(), self.fit_box.isChecked())
         good = [c for c in self.curves if "error" not in c]
         if not keep_trace and good:
             names = sorted({c["trace"] for c in good})

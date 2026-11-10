@@ -79,7 +79,8 @@ def busy_reasons(snap, owner):
     sayılır: LabVIEW not yazmaz, bizim not dururken de cihazı alabilir. Trace'ler artık ölçüm ayarının
     kendisi (VNA'dakini olduğu gibi okuruz), bu yüzden 'yabancı trace' diye bir gerekçe yok."""
     note = snap.get("note", "")
-    ours = note.startswith(NOTE_PREFIX) and f" {ascii_text(owner)} " in f"{note} "
+    # Not NOTE_MAX'ta kesilir: uzun operatör adında sahibin sonu ekranda yoktur, baştan kesilmiş haliyle karşılaştır
+    ours = f"{note} ".startswith(f"{NOTE_PREFIX} {ascii_text(owner)} "[:NOTE_MAX])
     reasons = []
     if note.startswith(NOTE_PREFIX) and not ours:
         reasons.append(f"VNA ekranındaki not: \"{note}\"")

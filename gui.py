@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import ast
+import html
 import shutil
 import json
 import time
@@ -1137,7 +1138,16 @@ class MainWindow(QtWidgets.QMainWindow):
         v.setSpacing(0)
         v.addWidget(self.build_header())
         self.page_title = QtWidgets.QLabel(objectName="pagetitle")     # sekme çubuğu yok: hangi sayfadayız
-        v.addWidget(self.page_title)
+        # Geçen / kalan süre: üst şeritte yer kalmıyordu (1536 px'de "Geçen: 1.5 s (" diye kesiliyordu)
+        self.eta = QtWidgets.QLabel("", alignment=Qt.AlignRight | Qt.AlignVCenter)
+        self.eta.setTextFormat(Qt.PlainText)
+        self.eta.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)   # uzunsa kırpılır
+        self.eta.setStyleSheet(css("color:#8a96a3; padding:8px 14px; border-bottom:1px solid #323a44;"))
+        title_row = QtWidgets.QHBoxLayout()
+        title_row.setSpacing(0)
+        title_row.addWidget(self.page_title, 1)
+        title_row.addWidget(self.eta, 3)
+        v.addLayout(title_row)
         self.main_tabs = QtWidgets.QTabWidget(objectName="main")
         self.main_tabs.setDocumentMode(True)
         self.main_tabs.tabBar().hide()          # sayfalar üstteki menülerden seçilir
@@ -1226,12 +1236,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.job_label = QtWidgets.QLabel("Boşta", objectName="caption")
         self.progress = QtWidgets.QProgressBar()
         self.progress.setFixedWidth(200)
-        self.eta = QtWidgets.QLabel("", objectName="caption")
-        for label in (self.job_label, self.eta):        # uzun yazı pencereyi genişletmesin (küçük ekran): kırpılır
-            label.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
-        h.addWidget(self.job_label, 3)          # boş yerin çoğu iş yazısına (yoksa genişliği 0 kalıyordu)
+        # uzun yazı pencereyi genişletmesin (küçük ekran): kırpılır. Süre yazısı (self.eta) sayfa adının yanında.
+        self.job_label.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        h.addWidget(self.job_label, 1)          # boş yer iş yazısına (yoksa genişliği 0 kalıyordu)
         h.addWidget(self.progress)
-        h.addWidget(self.eta, 1)
         mode = QtWidgets.QLabel("SİMÜLASYON" if SIM else "GERÇEK CİHAZ")
         mode.setStyleSheet(f"background:{'#7a5a00' if SIM else '#1f4f7a'}; color:white; font-weight:bold;"
                            " padding:4px 10px; border-radius:4px;")
@@ -1253,6 +1261,10 @@ class MainWindow(QtWidgets.QMainWindow):
         h.addWidget(self.btn_pause)
         h.addWidget(self.btn_abort)
         return bar
+
+    def set_eta(self, text):
+        self.eta.setText(text)
+        self.eta.setToolTip(text)       # dar pencerede kırpılırsa fareyle okunur
 
     def set_job(self, text):
         self.job_label.setText(text)
@@ -1563,10 +1575,12 @@ class MainWindow(QtWidgets.QMainWindow):
             if len(parts) > 1:
                 name = f"{len(parts)} ayrı dosya ({', '.join(sweeps.job_tag(p, kind) for p in parts)})"
             adaptive = " (+ adaptive ince noktalar)" if kind == "field" and cfg.adaptive_fine_step_oe > 0 else ""
-            self.preview.setText(f"<b>{n} nokta</b>{adaptive} · en az ≈ {sweeps.format_duration(sweeps.estimate_s(cfg, kind))}"
-                                 f" · ~{sweeps.estimate_bytes(cfg, kind) / 1e6:.0f} MB · {name}")
+            # html.escape: "<1 dk" etiket sanılıp satırın gerisini (boyut, dosya adı) yutuyordu
+            least = html.escape(sweeps.format_duration(sweeps.estimate_s(cfg, kind)))
+            self.preview.setText(f"<b>{n} nokta</b>{adaptive} · en az ≈ {least}"
+                                 f" · ~{sweeps.estimate_bytes(cfg, kind) / 1e6:.0f} MB · {html.escape(name)}")
         except Exception as error:
-            self.preview.setText(css(f"<span style='color:#ff6b6b'>⚠ {error}</span>"))
+            self.preview.setText(css(f"<span style='color:#ff6b6b'>⚠ {html.escape(str(error))}</span>"))
 
     def show_kind_tab(self, kind):
         """Deney sekmesinde sadece seçili deneyin ayarları görünür."""
@@ -2611,7 +2625,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 except sweeps.Aborted:
                     self.bus.item_done.emit(item, "abort", "ABORT edildi")
                     return False, (f"ABORT edildi ({done}/{len(items)} iş bitti). "
-                                   "Mıknatıs sıfırlama ve RF OFF denendi; log'u kontrol et.")
+                                   "Güvenli kapanış çalıştı (RF OFF; gerekiyorsa alan sıfırlama / dönüş sıcaklığı); "
+                                   "log'u kontrol et.")
                 except Exception as error:
                     traceback.print_exc()
                     self.unsafe = isinstance(error, sweeps.SafeStateError)
@@ -3218,7 +3233,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tg(("✅ " if ok else "❌ ") + message)
         self.update_buttons()
         self.refresh_rf()
-        self.eta.setText(message.splitlines()[0])
+        self.set_eta(message.splitlines()[0])
         if not manual:
             QtWidgets.QApplication.alert(self)      # görev çubuğunda yanıp söner
             QtWidgets.QApplication.beep()
@@ -3255,8 +3270,8 @@ class MainWindow(QtWidgets.QMainWindow):
             times = self.point_times[-11:]
             per = float(np.median(np.diff(times))) if len(times) >= 3 else elapsed / max(1, last["index"])
             remaining = per * max(0, last["total"] - last["index"])
-            text += (f" | Kalan ≈ {sweeps.format_duration(remaining)} (bitiş {self.clock_at(remaining)})"
-                     f" | Nokta {last['index']}/{last['total']}")
+            text = (f"Kalan ≈ {sweeps.format_duration(remaining)} (bitiş {self.clock_at(remaining)})"
+                    f" | Nokta {last['index']}/{last['total']} | {text}")       # kalan önce: kırpılırsa o görünsün
             rest = [i for i in self.active_items if i["status"] == "bekliyor"]
             if rest:
                 try:
@@ -3264,7 +3279,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 except Exception:
                     pass
             self.telegram_report(last)
-        self.eta.setText(text)
+        self.set_eta(text)
 
     @staticmethod
     def clock_at(seconds):

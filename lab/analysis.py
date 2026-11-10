@@ -21,12 +21,77 @@ def resonance_signal(values, fmt):
     return values
 
 
-def find_resonance(freq_hz, values, fmt="MLOG", mode="auto"):
+def signal_to_display(signal, fmt):
+    """resonance_signal'in tersi: fit eğrisini grafikteki birime çevirir (dB, lineer genlik)."""
+    if fmt == "MLOG":
+        return 10 * np.log10(np.maximum(signal, 1e-30))
+    if fmt in ("MLIN", "POL"):
+        return np.sqrt(np.maximum(signal, 0.0))
+    return signal
+
+
+def polyfit(x, y, degree, w=None):
+    """np.polyfit ile aynı sonuç (katsayılar en yüksek dereceden; w artığı çarpar), ama BLAS / LAPACK çağırmadan.
+    Bozuk bir MKL kurulumunda np.polyfit Python'u yakalanamaz biçimde kapatıyor (GUI ölçüm sırasında kapanır);
+    burada normal denklemler toplamlarla kurulup elle çözülür.
+    ponytail: normal denklemler, derece <= 2 ve ölçekli x için yeterli; yüksek derece gerekirse QR'a geç."""
+    w2 = 1.0 if w is None else np.asarray(w, dtype=float) ** 2
+    n = degree + 1
+    m = [[float(np.sum(w2 * x ** (2 * degree - i - j))) for j in range(n)] + [float(np.sum(w2 * y * x ** (degree - i)))]
+         for i in range(n)]
+    for i in range(n):                                 # Gauss-Jordan, satır değiştirmeli
+        p = max(range(i, n), key=lambda r: abs(m[r][i]))
+        m[i], m[p] = m[p], m[i]
+        for r in range(n):
+            if r != i:
+                k = m[r][i] / m[i][i]
+                m[r] = [a - k * b for a, b in zip(m[r], m[i])]
+    return [m[i][n] / m[i][i] for i in range(n)]
+
+
+def lorentz_fit(f, y, mode, f0, width):
+    """Yarı yükseklik sonucundan (f0, width) başlayıp y'ye doğrusal arka plan + Lorentz oturtur.
+    1 / Lorentz frekansta parabol olduğundan doğrusal en küçük karelerle çözülür (scipy gerekmez, bkz. polyfit); ağırlık s²:
+    tepeye yakın noktalar belirler, kuyruktaki gürültü 1/s'te büyümez.
+    Döndürür: (f0, fwhm, yükseklik, f0'daki taban, model dizisi) ya da oturmazsa None.
+    ponytail: tek Lorentz + doğrusal arka plan; Fano / çift mod / karmaşık S21 (Qi, Qc ayrımı) için ayrı fit gerekir."""
+    if not np.isfinite(width) or width <= 0:
+        return None
+    x = (f - f0) / width                               # ölçekli eksen: f ~ 1e10, width ~ 1e7 (fit koşullanması)
+    far = np.abs(x) > 3
+    slope, level = polyfit(x[far], y[far], 1) if far.sum() >= 10 else (0.0, float(np.median(y)))
+    base = level + slope * x
+    s = (base - y) if mode == "dip" else (y - base)    # rezonans pozitif tepe
+    near = np.abs(x) < 2
+    if not near.any():
+        return None
+    top = float(s[near].max())
+    if top <= 0:
+        return None
+    pick = near & (s > 0.2 * top)
+    if pick.sum() < 5:
+        return None
+    a2, a1, a0 = polyfit(x[pick], top / s[pick], 2, w=(s[pick] / top) ** 2)
+    if a2 <= 0:
+        return None
+    x0 = -a1 / (2 * a2)
+    low = a0 - a1 * a1 / (4 * a2)                      # parabolün dibi = top / yükseklik
+    if low <= 0 or abs(x0) > 2:
+        return None
+    height, fwhm, center = top / low, 2 * width * float(np.sqrt(low / a2)), f0 + x0 * width
+    lorentz = height / (1 + ((f - center) / (fwhm / 2)) ** 2)
+    model = base - lorentz if mode == "dip" else base + lorentz
+    return float(center), float(fwhm), float(height), float(level + slope * x0), model
+
+
+def find_resonance(freq_hz, values, fmt="MLOG", mode="auto", fit=False):
     """Tek bir rezonansın merkezini ve yarı-yükseklik genişliğini bulur.
 
     mode: 'dip' | 'peak' | 'auto' (baz çizgiden (medyan) en çok sapan uç seçilir).
+    fit=True: sonuç Lorentz fit ile iyileştirilir (bkz. lorentz_fit); oturursa 'fit': True ve çizim için
+    'fit_f', 'fit_model' (resonance_signal biriminde) eklenir, oturmazsa yarı yükseklik sonucu kalır.
     Döndürür: {'f0', 'fwhm', 'q', 'depth', 'kind'} ya da bulunamazsa None.
-    ponytail: tek rezonans + medyan baz çizgisi varsayımı; çoklu mod/eğimli arka plan için fit gerekir.
+    ponytail: yarı yükseklik tek rezonans + medyan baz çizgisi varsayar; eğimli arka planda fit=True kullan.
     """
     f = np.asarray(freq_hz, dtype=float)
     y = resonance_signal(values, fmt)
@@ -62,8 +127,14 @@ def find_resonance(freq_hz, values, fmt="MLOG", mode="auto"):
         if denom != 0:
             f0 = f[i0] + 0.5 * (a - c) / denom * (f[i0 + 1] - f[i0])
     fwhm = (right - left) if left is not None and right is not None else np.nan
-    return {"f0": float(f0), "fwhm": float(fwhm), "q": float(f0 / fwhm) if fwhm > 0 else np.nan,
-            "depth": float(height / abs(base)) if base else np.nan, "kind": mode}
+    result = {"f0": float(f0), "fwhm": float(fwhm), "q": float(f0 / fwhm) if fwhm > 0 else np.nan,
+              "depth": float(height / abs(base)) if base else np.nan, "kind": mode}
+    fitted = lorentz_fit(f, y, mode, float(f0), float(fwhm)) if fit else None
+    if fitted is not None:
+        f0, fwhm, height, base, model = fitted
+        result.update(f0=f0, fwhm=fwhm, q=f0 / fwhm, depth=height / abs(base) if base else np.nan,
+                      fit=True, fit_f=f, fit_model=model)
+    return result
 
 
 # ------------------------------------------------------------------
@@ -145,6 +216,21 @@ def map_grid(x, y, z, n):
     return (fast_v[b], slow_v[a], Z) if swap else (slow_v[a], fast_v[b], Z.T)
 
 
+BACKGROUNDS = ["yok", "ilk tarama", "son tarama", "ortanca (bütün taramalar)"]
+
+
+def subtract_background(z, n, mode):
+    """Trace kolonundan arka planı çıkarır; n = bir taramadaki satır sayısı, mode: BACKGROUNDS'tan biri.
+    Referans: ilk tarama, son tarama ya da her frekans noktasında bütün taramaların ortancası (taramadan taramaya kayan
+    rezonans ortancada görünmez, sabit arka plan kalır). Yarım kalmış son tarama da aynı referansla düzeltilir."""
+    count = z.size // n
+    if mode == "yok" or count < 1:
+        return z
+    sweeps = z[:count * n].reshape(count, n)
+    reference = sweeps[0] if mode == "ilk tarama" else sweeps[-1] if mode == "son tarama" else np.nanmedian(sweeps, axis=0)
+    return z - np.resize(reference, z.size)
+
+
 def line_slice(x, y, n, i):
     """Tek çizgi: bütün bir tarama ya da (eksen tarama içinde sabitse) her taramanın aynı frekans noktası.
     Döndürür: (dilim, kesit sayısı)."""
@@ -206,7 +292,7 @@ def series_label(cfg):
         or cfg.get("_label") or f"#{cfg.get('series_index')}"      # _label: Geçmiş → Karşılaştır
 
 
-def series_curves(entries, trace=None, mode="auto"):
+def series_curves(entries, trace=None, mode="auto", fit=False):
     """Her ölçüm dosyası için rezonans eğrisi (dosyanın kendi sweep değişkenine karşı).
 
     Döndürür: [{'index','label','params','path','trace','x_label','x','f0','fwhm','q'} ya da {..., 'error'}]
@@ -225,7 +311,7 @@ def series_curves(entries, trace=None, mode="auto"):
             x_col = default_x(fixed, spread)
             rows = []
             for i, (values, freq, traces) in enumerate(points, start=1):
-                r = find_resonance(freq, traces[name], name.rsplit("_", 1)[-1], mode)
+                r = find_resonance(freq, traces[name], name.rsplit("_", 1)[-1], mode, fit)
                 if r is not None:
                     rows.append((float(i) if x_col == "nokta #" else values[x_col], r["f0"], r["fwhm"], r["q"]))
             table = np.array(rows, dtype=float).reshape(-1, 4)

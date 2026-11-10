@@ -340,7 +340,8 @@ HELP = {
     "temp_stop_k": "Taramanın son sıcaklığı (dahil).",
     "temp_step_k": "Sıcaklık adımı. Soğutarak (yüksekten alçağa) taramak için negatif ver, ör. 10 → 2 K, adım -0.5. "
                    "Tek sıcaklık için başlangıç = bitiş.",
-    "return_to_start_temp": "Açıksa tarama bitince sample Dönüş sıcaklığına geri götürülür.",
+    "return_to_start_temp": "Açıksa tarama bitince sample Dönüş sıcaklığına geri götürülür. Tarama hata ya da ABORT ile "
+                            "yarıda kalırsa da setpoint Dönüş sıcaklığına yazılır (oturması beklenmez).",
     "return_temp_k": "Tarama bitince dönülecek sıcaklık.",
     "rf_off_before_return": "Açıksa geri dönüşten önce RF kapatılır.",
     # Alarmlar

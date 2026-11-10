@@ -382,6 +382,8 @@ class Experiment:
         self.field_targets = None      # mıknatısa gönderilen son hedefler (vektör kuralı için), ilk kullanımda okunur
         self.sent_at = {}              # eksen -> son komut zamanı (verify_targets)
         self.field_sent = False        # bu deney mıknatısa komut gönderdi mi (hata / ABORT'ta sıfırlama buna bağlı)
+        self.temp_sent = False         # bu deney setpoint yazdı mı (yarıda kalan Temperature'da dönüş buna bağlı)
+        self.abort_seen = False        # güvenli kapanış başlarken / sürerken ABORT basıldı (bkz. keep_abort)
         self.problems = []             # güvenli kapanışta başarısız olan adımlar
         self.guard_at = 0.0            # son güvenlik denetimi
         self.baseline = None           # deney başındaki mıknatıs sıcaklığı (artış sınırı için)
@@ -493,6 +495,7 @@ class Experiment:
         status = self.checked_status()
         self.step("Sıcaklık", f"setpoint {target:.3f} K yazılıyor")
         print(f"\n>>> SET TEMPERATURE: {target:.3f} K")
+        self.temp_sent = True
         atto.write_setpoint(target)
         print(f">>> START TEMPERATURE CONTROL ({START_FUNC})")
         atto.execute(START_FUNC, strict=False)
@@ -714,6 +717,8 @@ class Experiment:
     def cleanup(self, label, fn, required=True):
         """Güvenli kapanış adımı: STOP'u temizleyip dener; hata olursa uyarır ve sıradaki adıma geçer. required=True ise
         başarısızlık self.problems'a yazılır (iş başarılı sayılmaz). True: adım başarılı."""
+        if STOP.is_set():
+            self.abort_seen = True      # adım çalışsın diye temizlenir; istek kaybolmasın (keep_abort)
         STOP.clear()
         previous, self.closing = self.closing, True
         try:
@@ -728,13 +733,32 @@ class Experiment:
         finally:
             self.closing = previous
 
+    def keep_abort(self):
+        """Normal biten işin güvenli kapanışı sırasında basılan ABORT'u geri koyar: kapanış adımları STOP'u temizlediği
+        için istek kayboluyor, kuyruk sonraki işe geçiyordu. İş bittikten sonra çağrılır; kuyruk STOP'u görüp durur."""
+        if self.abort_seen:
+            STOP.set()
+
+    def return_temperature(self):
+        """Temperature taraması yarıda kaldı (hata / ABORT): numune tarama sıcaklığında ısıtılmaya devam etmesin.
+        Setpoint Dönüş sıcaklığına yazılır; oturması beklenmez (kapanış uzamasın)."""
+        target = check_temperature(self.cfg.return_temp_k)
+        self.step("Güvenli kapanış", f"setpoint {target:.3f} K (dönüş sıcaklığı)")
+        print(f">>> TEMPERATURE YARIDA KALDI: setpoint {target:.3f} K (dönüş sıcaklığı) yazılıyor, oturması beklenmez.")
+        self.atto.write_setpoint(target)
+        self.atto.execute(START_FUNC, strict=False)
+
     def shutdown(self, kind, finished, force_zero=False):
         """Deney nasıl biterse bitsin çalışır. Önce RF OFF: alan sıfırlaması uzun sürebilir, RF o sürede açık kalmasın.
         Sonra alan. Her adım ayrı denenir, biri başarısız olsa da öteki yapılır. Döndürür: başarısız adımlar.
         Alan: hata / ABORT'ta bu deney mıknatısa komut gönderdiyse HER ZAMAN sıfırlanır; normal bitişte Field her
-        zaman, Vector ve Theta-Phi 'Bitince alanı sıfırla' ayarına göre. Power ve Temperature alana komut göndermez."""
+        zaman, Vector ve Theta-Phi 'Bitince alanı sıfırla' ayarına göre. Power ve Temperature alana komut göndermez.
+        Sıcaklık: yarıda kalan Temperature taramasında 'Bitince geri dön' açıksa setpoint Dönüş sıcaklığına yazılır
+        (yazılamazsa sadece uyarır: mıknatıs güvenliği değil)."""
         self.step("Güvenli kapanış", "RF OFF")
         self.cleanup("RF OFF", self.vna.rf_off)
+        if kind == "temperature" and not finished and self.temp_sent and self.cfg.return_to_start_temp:
+            self.cleanup("dönüş sıcaklığı", self.return_temperature, required=False)
         if finished:
             zero = kind == "field" or (kind in ("vector", "theta_phi") and self.cfg.return_field_to_zero)
         else:
@@ -1445,6 +1469,8 @@ def run(kind, cfg, atto, vna, on_point=None, on_step=None):
         raise
     finally:
         problems = exp.shutdown(kind, finished)
+        if finished:
+            exp.keep_abort()           # yarıda kalan iş kuyruğu zaten durdurur
         print("Elapsed:", format_elapsed(time.perf_counter() - start))
         if problems:
             before = f"Deney hatası: {failure}\n" if failure is not None else ""
@@ -1507,6 +1533,7 @@ def run_step(label, param, cfg, atto, vna, on_step=None):
         limit = max(10 * cfg.field_tol_oe, 5.0)
         if any(abs(v) > limit for v in actual):
             raise SafeStateError(f"Alan sıfıra inmedi: {actual} Oe. attoDRY'yi kontrol et.")
+        exp.keep_abort()
     else:
         try:
             vna.rf_off()

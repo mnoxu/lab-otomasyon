@@ -62,6 +62,22 @@ def test_analysis():
     peak = find_resonance(f, 1 / (1 + ((f - f0) / (width / 2)) ** 2), "MLIN")
     assert peak["kind"] == "peak" and abs(peak["f0"] - f0) < 1e6 and abs(peak["fwhm"] / width - 0.64) < 0.05, peak
     assert find_resonance(f, np.ones_like(f), "MLIN") is None
+    # Lorentz fit: eğimli arka plan + gürültüde merkez, genişlik ve çizilen eğri doğru; istenmedikçe eski davranış
+    from lab.analysis import signal_to_display, subtract_background
+    power = 1 + 0.4 * (f - f0) / 1e9 - 0.6 / (1 + ((f - f0) / (width / 2)) ** 2)
+    db = 10 * np.log10(power) + np.random.default_rng(1).normal(0, 0.02, f.size)
+    fitted = find_resonance(f, db, "MLOG", fit=True)
+    assert fitted["fit"] and abs(fitted["f0"] - f0) < 0.5e6 and abs(fitted["fwhm"] / width - 1) < 0.05, fitted
+    assert np.allclose(signal_to_display(fitted["fit_model"], "MLOG"), 10 * np.log10(power), atol=0.2)
+    assert "fit" not in find_resonance(f, db, "MLOG")
+    flat = find_resonance(f[:40], db[:40], "MLOG", fit=True)        # rezonans yok: fit oturmaz, program bozulmaz
+    assert flat is None or "fit" not in flat or flat["fwhm"] > 0, flat
+    # arka plan çıkarma: 3 tam + yarım tarama (n = 3)
+    z = np.concatenate([np.array([1.0, 2, 3]) + k for k in (0, 10, 20)] + [[31.0, 32]])
+    assert list(subtract_background(z, 3, "ilk tarama")) == [0, 0, 0, 10, 10, 10, 20, 20, 20, 30, 30]
+    assert list(subtract_background(z, 3, "son tarama")[:3]) == [-20, -20, -20]
+    assert list(subtract_background(z, 3, "ortanca (bütün taramalar)")[3:6]) == [0, 0, 0]
+    assert subtract_background(z, 3, "yok") is z
     print("OK analysis")
 
 
@@ -378,6 +394,9 @@ def test_vna_sharing(tmp):
     vna.setup(cfg)                                                         # kendi işimiz: RF açık, bizim not
     assert busy_reasons(vna.snapshot(), me) == []                          # kendi notumuz -> bizimdir
     assert any("ali" in r or "KULLANIMDA" in r for r in busy_reasons(vna.snapshot(), other))   # başkası için dolu
+    long = "Mert_Babacan_ve_Maksut_Hoca@DESKTOP-AB12CD3"     # not 50 karakterde kesilir: uzun ad da bizim sayılmalı
+    assert busy_reasons({"note": note_text(long, "Kuyruk 12 is"), "rf": True}, long) == []
+    assert busy_reasons({"note": note_text(long, "Field")}, other) != []
 
     base = vna.snapshot()
     vna.res.labview_takeover()                                             # LabVIEW aldı (deney ortasında)
@@ -1164,6 +1183,48 @@ def test_trace_parameter(tmp):
     print("OK F14 trace S-parametresi")
 
 
+def test_abort_during_shutdown(tmp):
+    """Normal biten işin güvenli kapanışı sırasında basılan ABORT kaybolmaz: iş biter, STOP set kalır, kuyruk durur."""
+    cfg, atto, vna = make(tmp, data_file="abort_kapanis.txt", **FIELD_KW)
+    rf_off = vna.rf_off
+
+    def pressed():
+        rf_off()
+        sweeps.STOP.set()              # kullanıcı tam RF OFF sırasında ABORT'a bastı
+
+    vna.rf_off = pressed
+    sweeps.run("field", cfg, atto, vna)
+    assert sweeps.STOP.is_set(), "kapanıştaki ABORT kayboldu: kuyruk sonraki işe geçerdi"
+    assert len(rows(os.path.join(tmp, "abort_kapanis.txt"))) == 1 + 2 * cfg.points      # iş yine de tam bitti
+    assert not vna.rf_state() and all(abs(h) < 1.5 for h in atto.H.values())
+    cfg, atto, vna = make(tmp, data_file="abort_yok.txt", **FIELD_KW)
+    sweeps.run("field", cfg, atto, vna)
+    assert not sweeps.STOP.is_set()                          # ABORT basılmadıysa STOP kendiliğinden set olmaz
+    cfg, atto, vna = make(tmp)                               # kuyruk adımı "Alanı sıfırla" da isteği korur
+    send = atto.set_field_oe
+    atto.set_field_oe = lambda *a, **k: (sweeps.STOP.set(), send(*a, **k))[1]
+    sweeps.run_step("Alanı sıfırla", None, cfg, atto, vna)
+    assert sweeps.STOP.is_set()
+    sweeps.STOP.clear()
+    print("OK kapanışta ABORT kaybolmaz")
+
+
+def test_temperature_return(tmp):
+    """Yarıda kalan Temperature taraması numuneyi sıcak bırakmaz: 'Bitince geri dön' açıksa setpoint dönüş sıcaklığına."""
+    kw = dict(temp_start_k=5.0, temp_stop_k=9.0, temp_step_k=2.0, return_temp_k=1.65)
+    for flag in (True, False):
+        cfg, atto, vna = make(tmp, data_file=f"donus_{flag}.txt", return_to_start_temp=flag, **kw)
+        try:
+            sweeps.run("temperature", cfg, atto, vna, on_point=lambda p: sweeps.STOP.set())
+            raise AssertionError("ABORT edilmedi")
+        except sweeps.Aborted:
+            pass
+        assert atto.setpoint == (1.65 if flag else 5.0), (flag, atto.setpoint)
+        assert not vna.rf_state(), flag
+    sweeps.STOP.clear()
+    print("OK Temperature yarıda kalınca dönüş sıcaklığı")
+
+
 def test_safety(tmp):
     test_rf_off_failure(tmp)
     test_guard_everywhere(tmp)
@@ -1178,6 +1239,8 @@ def test_safety(tmp):
     test_config_ranges(tmp)
     test_reply_matching()
     test_trace_parameter(tmp)
+    test_abort_during_shutdown(tmp)
+    test_temperature_return(tmp)
 
 
 def main():

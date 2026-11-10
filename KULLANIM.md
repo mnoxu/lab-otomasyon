@@ -44,7 +44,7 @@ attoDRY `192.168.1.1`, VNA `10.1.13.62`. Adresler değişirse kodu değil, GUI'd
 
 ```
 ┌ Ana Sayfa   Dosya   Deney   Pencere   Cihaz   Ayarlar ─────────────────────────────────────────────────────────┐  ← menüler
-├ [Bağlan] [Bağlantıyı kes] ● attoDRY ● VNA ● RF ● Deney ● Alarm   İş 2/5 ▓▓▓░░ kalan…   [⏸ PAUSE] [■ ABORT] ┤  ← her sayfada sabit
+├ [Bağlan] [Bağlantıyı kes] ● attoDRY ● VNA ● RF ● Deney ● Alarm   İş 2/5 ▓▓▓░░          [⏸ PAUSE] [■ ABORT] ┤  ← her sayfada sabit
 ├ Deney › Field ───────────────────────────────────────────────────────────────────────────────────────┤  ← şu an açık sayfa
 │                                (seçili sayfanın içeriği)                                             │
 └─────────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -162,7 +162,11 @@ adım 100 Oe, ince adım 20 Oe):
   **RF açık** olduğu gibi kalır.
 - **■ ABORT** (ya da **F12**): mevcut bekleme biter bitmez durur → önce RF OFF → deney mıknatısa komut gönderdiyse bütün
   eksenler 0 Oe (**Bitince alanı sıfırla** kapalı olsa da). Kuyruk varsa o da durur.
-  O ana kadar ölçülen noktalar dosyada kalır.
+  O ana kadar ölçülen noktalar dosyada kalır. Bir iş biterken (güvenli kapanış sırasında) basılan ABORT da geçerlidir:
+  o iş tamamlanır, kuyruk sonraki işe geçmez.
+- **Temperature taraması yarıda kalırsa** (hata ya da ABORT) ve **Bitince geri dön** açıksa setpoint **Dönüş sıcaklığına**
+  yazılır; oturması beklenmez. Kapalıysa setpoint son hedefte kalır: numune o sıcaklıkta ısıtılmaya devam eder.
+- **Geçen / kalan süre** sayfa adının sağında yazar: kalan süre, tahmini bitiş saati, nokta sayısı, geçen süre.
 - Deney sürerken pencere kapatılamaz; önce ABORT et.
 
 ### Grafikler sekmesi
@@ -171,6 +175,10 @@ adım 100 Oe, ince adım 20 Oe):
   **Sarı imleci** sürükle → altta frekans ve değer yazar.
 - **Rezonans** (`auto` / `dip` / `peak` / `kapalı`): her trace'te rezonans otomatik bulunur, pembe kesikli çizgiyle
   işaretlenir; altta f₀, FWHM ve Q yazar. Tek rezonans varsayar; birden fazla mod varsa sonuçlara güvenme.
+- **Lorentz fit** kutusu: yarı yükseklik yerine doğrusal arka plan + Lorentz eğrisi oturtur. Arka plan eğimliyse ya da
+  veri gürültülüyse f₀, FWHM ve Q daha doğru çıkar. Oturan eğri trace'in üstüne pembe kesikli çizilir: gözle kontrol et.
+  Fit oturmazsa altta "fit oturmadı: yarı yükseklik" yazar ve eski yöntemin sonucu gösterilir. Tek Lorentz varsayar;
+  Fano biçimli ya da çift modlu rezonansta güvenme. Adaptive tarama kararını değiştirmez (o yarı yükseklikle çalışır).
 - **Harita:** sweep değişkeni × frekans. Pembe noktalar her ölçümün rezonansı.
 - **Rezonans takibi:** f_res, FWHM ya da Q'nun sweep değişkenine göre değişimi. **Rezonans → CSV** ile kaydet.
 - Grafiklerde sağ tık → pyqtgraph menüsü (yakınlaştırma, PNG/SVG olarak dışa aktarma).
@@ -243,6 +251,7 @@ Seri adı, sırası ve değişen ayarlar `_config.json`'a da yazılır.
 **Deney** sekmesi → **📊 Seri özeti…**: kayıt klasöründeki serileri bulur (en yenisi üstte). Seçilen serinin her
 ölçümü için rezonansı bulur ve hepsini **tek grafikte üst üste** çizer. Her eğri bir iş, x ekseni o ölçümün kendi
 tarama değişkenidir (ör. Bz). Lejantta değişen ayarlar yazar (ör. `Hedef sıcaklık=3, RF güç=-20`).
+**Lorentz fit** kutusu rezonansları fit ile bulur (Grafikler sekmesindekiyle aynı).
 
 - **Trace / Rezonans (auto, dip, peak) / f_res, FWHM, Q** seçilebilir.
 - **CSV kaydet…** → bütün rezonanslar tek tabloda: `sira, <değişen ayarlar>, x, f0_Hz, FWHM_Hz, Q`.
@@ -373,6 +382,9 @@ yan dosyaları verinin yanında kalır ve aynı şekilde çalışır.
 - **Serbest grafik:** X, Y ve renk kolonunu dosyadan seçersin. **X ↔ Y** eksenleri değiştirir. **Harita** seçilen kolonu
   renkle çizer (renk tablosu ve min/max seçilebilir); **Çizgi** tek kesit gösterir, **Kesit** kaydırıcısıyla gezersin.
   Fareyle yakınlaştırılır, sağ tık → **View All** bütün grafiğe döner. **Grafiği kaydet…** PNG ya da PDF yazar.
+  **Arka plan çıkar:** trace kolonundan bir referans taramayı çıkarır (ilk tarama, son tarama ya da her frekans
+  noktasında bütün taramaların ortancası). Sabit arka plan gider, alanla ya da sıcaklıkla değişen kısım kalır; zayıf
+  rezonans haritada belirginleşir. Sadece görüntüyü değiştirir, dosyaya dokunmaz. dB kolonunda fark dB cinsindendir (oran).
   Yeni dosya açınca elle seçtiğin kolonlar korunur; otomatik seçilen kolon yeni dosyanınkine geçer (Z dosyasından X dosyasına `Bz` → `Bx`).
 - **Ölçüm noktaları:** canlı ekranla aynı grafikler. **Nokta** kaydırıcısıyla ölçümler arasında gezersin; x ekseni
   otomatik seçilir, listeden değiştirilebilir.
@@ -446,6 +458,9 @@ LabVIEW tarafı bu notu okumaz; onlara VNA ekranındaki **KULLANIMDA** satırın
 - Deney nasıl biterse bitsin (normal / hata / ABORT): **önce RF kapanır**, sonra alan iner. Normal bitişte Field her
   zaman, Vector ve Theta-Phi **Bitince alanı sıfırla** açıksa (varsayılan açık) sıfırlar. Hata ve ABORT'ta deney mıknatısa
   komut gönderdiyse alan bu ayardan bağımsız sıfırlanır. Power ve Temperature mıknatısa komut göndermez, alana dokunmaz.
+- Yarıda kalan **Temperature** taramasında **Bitince geri dön** açıksa setpoint Dönüş sıcaklığına yazılır (beklemeden).
+  Yazılamazsa log'a uyarı düşer; bu, kuyruğu "güvensiz" saydırmaz (mıknatıs güvenliği değil).
+- Güvenli kapanış sırasında basılan **ABORT kaybolmaz**: iş normal bittiyse bile kuyruk durur.
 - **RF kapanışı ya da alan sıfırlaması doğrulanamazsa iş başarılı sayılmaz:** kuyruk durur, başarı bildirimi gitmez, program
   sonraki açılışta güvenli kapanış önerir. Bu durumda VNA ve attoDRY ön panellerini kontrol et.
 - **RF ayarlar doğrulandıktan sonra açılır.** Kurulum boyunca RF kapalıdır; güç ya da başka bir ayar okunan değerle
