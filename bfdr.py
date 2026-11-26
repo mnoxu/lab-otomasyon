@@ -19,10 +19,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SIM = "--sim" in sys.argv
 
 BF_URL = "http://localhost:49099/values/mapper/bf/?recursion=2"   # sadece okuma; anahtarsız localhost erişimi açık
-TEMPS = [("t50k", "50K flanşı"), ("t4k", "4K flanşı"), ("tmagnet", "Mıknatıs"), ("tstill", "Still"),
-         ("tmixing", "MXC"), ("tfse", "FSE")]
-PRESSURES = [("p1", "P1 vakum kabı"), ("p2", "P2 still hattı"), ("p3", "P3 yoğuşma hattı"),
-             ("p4", "P4 scroll 1 arkası"), ("p5", "P5 tank"), ("p6", "P6 servis manifoldu")]
+TEMPS = [("temperatures.t50k", "50K flanşı"), ("temperatures.t4k", "4K flanşı"),
+         ("temperatures.tmagnet", "Mıknatıs"), ("temperatures.tstill", "Still"),
+         ("temperatures.tmixing", "MXC"), ("temperatures.tfse", "FSE")]
+PRESSURES = [("pressures.p1", "P1 vakum kabı"), ("pressures.p2", "P2 still hattı"),
+             ("pressures.p3", "P3 yoğuşma hattı"), ("pressures.p4", "P4 scroll 1 arkası"),
+             ("pressures.p5", "P5 tank"), ("pressures.p6", "P6 servis manifoldu")]
 
 
 def read_value(data, path):
@@ -41,7 +43,7 @@ def rows(data):
     out = []
     for path, name in TEMPS:
         x, note = read_value(data, path)
-        text = "-" if x is None else f"{x * 1000:.1f} mK" if x < 1 else f"{x:.2f} K"
+        text = "-" if x is None else f"{x * 1000:.1f} mK" if x < 1 else f"{x:.3f} K"     # Bluefors ekranı gibi
         out.append((name, text, note))
     for path, name in PRESSURES:
         if read_value(data, path + "_on")[0] == 0:
@@ -50,23 +52,26 @@ def rows(data):
         x, note = read_value(data, path)
         out.append((name, "-" if x is None else f"{x * 1000:.2e} mbar", note))    # API bar verir, ekran mbar
     x, note = read_value(data, "flow")
-    out.append(("Akış", "-" if x is None else f"{x:.3f} mmol/s", note))
+    out.append(("Akış", "-" if x is None else f"{x:.2f} mmol/s", note))     # Bluefors ekranı 2 basamak
     return out
 
 
 def fake_data():
-    """Simülasyon: 2026-11-26'da okunan ılık sistemin değerleri, biraz gürültüyle (basınçlar bar)."""
+    """Simülasyon: 2026-11-26'da okunan ılık sistemin değerleri, biraz gürültüyle (basınçlar bar).
+    Adlar TEMPS / PRESSURES listesinden gelir: gerçek okumayla aynı yolları kullansın (ayrı yazınca hata gizleniyordu)."""
     def node(value, status="SYNCHRONIZED"):
         sample = {"value": str(value), "status": status, "outdated": False}
         return {"content": {"latest_valid_value": sample, "latest_value": sample}}
-    data = {f"mapper.bf.{p}": node(293.7 + random.uniform(-0.05, 0.05)) for p in ("t50k", "t4k", "tmagnet", "tstill")}
-    for p in ("tmixing", "tfse", "p1"):
-        data[f"mapper.bf.{p}"] = {"content": {"latest_value": {"value": "", "status": "INVALID"}}}
-    for p, bar in (("p2", 3.11e-4), ("p3", -3.7e-3), ("p4", 0.1529), ("p5", 0.745), ("p6", 8.25e-4)):
-        data[f"mapper.bf.{p}"] = node(bar * random.uniform(0.99, 1.01))
-    for n in range(1, 7):
-        data[f"mapper.bf.p{n}_on"] = node(0 if n == 1 else 1)
-    data["mapper.bf.flow"] = node(0.0)
+    invalid = {"content": {"latest_valid_value": None, "latest_value": {"value": "", "status": "INVALID"}}}
+    warm = [293.664, 293.670, 293.833, 293.672, None, None]
+    bar = [None, 3.14e-4, -3.69e-3, 0.153, 0.745, 8.26e-4]
+    data = {}
+    for (path, _), x in zip(TEMPS, warm):
+        data["mapper.bf." + path] = invalid if x is None else node(x + random.uniform(-0.005, 0.005))
+    for (path, _), x in zip(PRESSURES, bar):
+        data["mapper.bf." + path] = invalid if x is None else node(x * random.uniform(0.99, 1.01))
+        data["mapper.bf." + path + "_on"] = node(0 if x is None else 1)
+    data["mapper.bf.flow"] = node(0.003)
     return data
 
 
